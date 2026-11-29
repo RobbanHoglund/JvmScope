@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { analyzeThreadDumpData } from '../../assets/javautils/tda/analysis.js';
 import { analyzeThreadDump, parseThreadDump } from '../../assets/javautils/tda/parser.js';
 import { buildThreadDetailsViewModel } from '../../assets/javautils/tda/thread-modal.js';
+import { buildCpuTimelineModel } from '../../assets/javautils/tda/cpu-timeline.js';
 
 // Synthetic samples based on OpenJDK 5608271b38 (JDK-8394915), including
 // edge cases a short real capture cannot reliably produce.
@@ -136,6 +137,8 @@ test('a changed JVM build in the real two-dump CPU example breaks the series and
     const original = analyzeThreadDumpData(raw);
     const workerIn = dump => dump.threads.find(t => t.threadName === 'example-cpu-worker');
     assert.equal(workerIn(original.parsedDumps[1]).cpuRatePercent, 99.912456);
+    const timelineFor = result => buildCpuTimelineModel({ dumps: result.parsedDumps, series: result.threadSeries, query: 'example-cpu-worker' });
+    assert.equal(timelineFor(original).maximumRatePercent, 99.912456);
 
     const index = raw.lastIndexOf('28-beta+26-ea');
     assert.ok(index > raw.indexOf('28-beta+26-ea'));
@@ -151,6 +154,10 @@ test('a changed JVM build in the real two-dump CPU example breaks the series and
     assert.equal(second.cpuDeltaStatus, 'identity-unavailable');
     assert.equal(second.cpuIntervalQuality, 'conflicting');
     assert.match(second.cpuIntervalReason, /runtime builds differ/);
+    assert.equal(timelineFor(result).visibleSeriesCount, 0);
+    assert.equal(timelineFor(result).maximumRatePercent, null);
+    assert.match(buildThreadDetailsViewModel(second).coreFacts.find(f => f.label === 'CPU total').value, /1530293750 ns/);
+    assert.equal(buildThreadDetailsViewModel(second).coreFacts.find(f => f.label === 'CPU rate').value, '—');
     assert.equal(result.parsedDumps[1].threadChanges.endedCount, null);
     assert.equal(result.parsedDumps[1].threadChanges.newCount, null);
     assert.equal(result.parsedDumps[1].smartAnalysis.findings.find(f => f.id === 'cpu-hot')?.threads?.some(t => t.sourceKey === second.sourceKey) ?? false, false);

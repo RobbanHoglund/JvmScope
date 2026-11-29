@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readCapture } from '../src/captures.mjs';
 import { analyzeThreads } from '../src/analysis.mjs';
 import { comparisonSummary } from '../src/thread-metrics.mjs';
@@ -113,7 +114,8 @@ test('Codex retains cumulative CPU but suppresses comparisons and baselines acro
     const index = capture.text.lastIndexOf('28-beta+26-ea');
     // This is a deliberately modified synthetic capture; never reuse the real
     // capture's hash for the modified text.
-    const changed = { ...capture, text: capture.text.slice(0, index) + '28-beta+27-ea' + capture.text.slice(index + '28-beta+26-ea'.length), sha256: null };
+    const text = capture.text.slice(0, index) + '28-beta+27-ea' + capture.text.slice(index + '28-beta+26-ea'.length);
+    const changed = { ...capture, text, bytes: Buffer.byteLength(text), sha256: createHash('sha256').update(text).digest('hex') };
     const [first, second] = analyzeThreads([changed]).snapshots.items;
     const workerIn = snapshot => snapshot.measurements.threads.items.find(t => t.name === 'example-cpu-worker');
     assert.equal(workerIn(first).current.cpuTimeNs, '21998532');

@@ -752,3 +752,39 @@ test('packaged GC analyzer preserves mode in a cropped log and isolates the foll
     assert.equal(second.sessions[1].shenandoahMode, null);
     assert.equal(second.eventCount, 1);
 });
+
+test('packaged TDA suppresses CPU across conflicting runtime builds and retains raw counters', async () => {
+    const input = await readFile(path.join(repo, 'testdata/thread-dumps/jdk28-file-cpu-sequence.txt'), 'utf8');
+    const filename = path.join(temporary, 'tda-conflicting-runtime-build.txt');
+    await writeFile(filename, input);
+    const original = await call('analyze_thread_dumps', { paths: [filename] });
+    const worker = snapshot => snapshot.measurements.threads.items.find(t => t.name === 'example-cpu-worker');
+    assert.equal(worker(original.snapshots.items[1]).cpu.percent, 99.912456);
+    const index = input.lastIndexOf('28-beta+26-ea');
+    await writeFile(filename, input.slice(0, index) + '28-beta+27-ea' + input.slice(index + '28-beta+26-ea'.length));
+    const report = await call('analyze_thread_dumps', { paths: [filename] });
+    const [first, second] = report.snapshots.items.map(worker);
+    assert.equal(first.current.cpuTimeNs, '21998532');
+    assert.equal(second.current.cpuTimeNs, '1530293750');
+    assert.equal(second.cpu.percent, null);
+    assert.equal(second.cpu.status, 'identity-unavailable');
+    assert.equal(second.cpu.quality, 'conflicting');
+    assert.equal(second.baseline, null);
+});
+
+test('packaged TDA keeps thread and join evidence for malformed CPU counters', async () => {
+    const raw = await readFile(path.join(repo, 'testdata/thread-dumps/jdk28-thread-join.txt'), 'utf8');
+    const filename = path.join(temporary, 'tda-invalid-cpu-token.txt');
+    for (const cpu of ['NaN', '1.5']) {
+        await writeFile(filename, raw.replace('cpuTime=12000000', 'cpuTime=' + cpu));
+        const report = await call('analyze_thread_dumps', { paths: [filename] });
+        assert.equal(report.status, 'partial');
+        const s = report.snapshots.items[0];
+        assert.equal(s.threadInventory.total, 5);
+        const main = s.threadInventory.items.find(t => t.name === 'main');
+        assert.equal(main.cpuTimeNs, null);
+        assert.equal(main.threadObj, 'java.lang.Thread@111a');
+        assert.equal(main.threadJoin.targetJvmId, 23);
+        assert.equal(s.threadInventory.items.filter(t => t.threadJoin?.status === 'resolved').length, 2);
+    }
+});
