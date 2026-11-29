@@ -1,8 +1,36 @@
-/** Adapters for HotSpot Thread.dump_to_file (JDK 21–27). No inferred metrics. */
-export const MODERN_THREAD_HEADER = /^#(?<jvmId>\d+)\s+"(?<threadName>.*)"(?:\s+(?<virtual>virtual))?(?:\s+(?<state>NEW|RUNNABLE|BLOCKED|WAITING|TIMED_WAITING|TERMINATED)\s+(?<time>\S+))?\s*$/;
+/** Adapters for HotSpot Thread.dump_to_file. No inferred metrics. */
+const FILE_THREAD_HEADER = /^#(?<jvmId>\d+)\s+"(?<threadName>[^\r\n]*)"(?:\s+(?<virtual>virtual))?(?:\s+<(?<threadObj>[^\s<>]+@[0-9a-fA-F]+)>)?(?:\s+(?<state>NEW|RUNNABLE|BLOCKED|WAITING|TIMED_WAITING|TERMINATED)(?:\s+cpuTime=(?<cpuTime>\S*))?\s+(?<time>\S+))?\s*$/;
 const isThreadId = value => (typeof value === 'string' && /^\d+$/.test(value))
     || (Number.isSafeInteger(value) && value >= 0);
 const OBJECT_ID = /^(?<lockType>[^\s<>]+)@[0-9a-fA-F]+$/;
+
+// OpenJDK writes Java longs as strings in JSON v1, and also in v2 outside
+// JavaScript's safe integer range. Keep exact ns as serializable decimal text.
+export function cpuNanoseconds(value) {
+    if (Number.isSafeInteger(value) && value >= 0) return String(value);
+    if (typeof value !== 'string' || !/^(?:0|[1-9]\d{0,18})$/.test(value)) return null;
+    return value.length < 19 || value <= '9223372036854775807' ? value : null;
+}
+
+export function parseFileThreadHeader(line) {
+    const fields = line.match(FILE_THREAD_HEADER)?.groups;
+    if (!fields) return null;
+    if (fields.threadObj || fields.cpuTime != null) {
+        // Older text headers print literal quotes and backslashes. Only the
+        // newer header uses JSON string escaping.
+        try { fields.threadName = JSON.parse('"' + fields.threadName + '"'); }
+        catch { return null; }
+    }
+    // A malformed optional CPU token must not invalidate the thread header.
+    const cpuTimeNs = fields.virtual ? null : cpuNanoseconds(fields.cpuTime);
+    const invalidCpuTime = fields.cpuTime != null && fields.cpuTime !== '-1' && cpuTimeNs == null;
+    return {
+        format: 'hotspot-file-text', rawHeaderLine: line, threadName: fields.threadName,
+        jvmId: fields.jvmId, isVirtualThread: Boolean(fields.virtual), threadObj: fields.threadObj ?? null,
+        cpuTimeNs, invalidCpuTime, javaState: fields.state ?? null,
+        observationTime: fields.time ?? null, extraHeaderFields: {},
+    };
+}
 
 // File dumps sample threads separately. Several virtual threads may therefore
 // report the same carrier at different observation times; retain every relation.
@@ -144,9 +172,94 @@ export function readJsonThreadDump(source) {
                     || monitor.depth < 0 || monitor.depth >= value.stack.length) { skipped++; continue; }
                 for (const identity of monitor.locks) addLock('locked', identity);
             }
-            threads.push({ value, carrierThreadId, analysisText: analysisLines.join('\n'), ...range,
+            const cpuTimeNs = value.virtual === true ? null : cpuNanoseconds(value.cpuTime);
+            const threadObj = typeof value.threadObj === 'string' && OBJECT_ID.test(value.threadObj) ? value.threadObj : null;
+            if (value.cpuTime != null && cpuTimeNs == null) skipped++;
+            if (value.threadObj != null && threadObj == null) skipped++;
+            threads.push({ value, carrierThreadId, threadObj, cpuTimeNs, analysisText: analysisLines.join('\n'), ...range,
                 rawBlock: range ? lines.slice(range.startLine - 1, range.endLine) : [] });
         }
     }
     return { threads, time: dump.time, processId: dump.processId, runtimeVersion: dump.runtimeVersion, skipped, collectionIncomplete };
+}
+
+/** Resolve only a wait in the actual JDK Thread.join implementation.
+ * Object.wait on a Thread instance, LockSupport.park, and a join frame
+ * farther down an application stack are not enough. File dumps sample
+ * independently, and identity hashes are not globally unique.
+ */
+export function resolveThreadJoins(threads) {
+    const byObject = new Map();
+    const byId = new Map();
+    const isFile = thread => ['hotspot-file-text', 'hotspot-file-json'].includes(thread.format);
+    function index(map, key, thread) {
+        if (key == null) return;
+        const matches = map.get(key) || [];
+        matches.push(thread);
+        map.set(key, matches);
+    }
+    for (const thread of threads) {
+        if (!isFile(thread)) continue;
+        thread.threadJoin = null;
+        if (typeof thread.threadObj === 'string' && OBJECT_ID.test(thread.threadObj)) {
+            index(byObject, thread.threadObj, thread);
+        }
+        if (thread.jvmId != null) index(byId, String(thread.jvmId), thread);
+    }
+    for (const thread of threads) {
+        if (!isFile(thread) || !['WAITING', 'TIMED_WAITING'].includes(thread.javaState)) continue;
+        const frames = (thread.stackLines || []).flatMap(line => {
+            const match = /^\s*at\s+(.+)$/.exec(line);
+            return match ? [match[1]] : [];
+        });
+        let firstNonWait = 0;
+        while (firstNonWait < frames.length
+            && /^(?:[^/\s]+\/)?java\.lang\.Object\.wait(?:0)?\(/.test(frames[firstNonWait])) firstNonWait++;
+        if (!firstNonWait || !/^(?:[^/\s]+\/)?java\.lang\.Thread\.join\(/.test(frames[firstNonWait] || '')) continue;
+
+        const objects = [...new Set((thread.waitingLocks || [])
+            .filter(lock => lock.kind === 'monitor-wait' && OBJECT_ID.test(lock.lockId))
+            .map(lock => lock.lockId))];
+        const targetObject = objects.length === 1 ? objects[0] : null;
+        const candidates = byObject.get(targetObject) || [];
+        const evidence = {
+            status: 'unresolved',
+            reason: 'target-not-observed',
+            targetObject,
+            targetSourceKey: null,
+            targetJvmId: null,
+            targetName: null,
+            timed: thread.javaState === 'TIMED_WAITING',
+        };
+        if (!objects.length) evidence.reason = 'missing-waiting-object';
+        else if (objects.length > 1) Object.assign(evidence, { status: 'ambiguous', reason: 'multiple-waiting-objects' });
+        else if (candidates.length > 1) Object.assign(evidence, { status: 'ambiguous', reason: 'identity-collision' });
+        else if (candidates.length === 1) {
+            const target = candidates[0];
+            if (byId.get(String(thread.jvmId))?.length !== 1 || byId.get(String(target.jvmId))?.length !== 1) {
+                Object.assign(evidence, { status: 'ambiguous', reason: 'duplicate-thread-id' });
+            } else if (target.sourceKey) {
+                Object.assign(evidence, {
+                    status: 'resolved', reason: 'unique-object-and-join-stack',
+                    targetSourceKey: target.sourceKey, targetJvmId: target.jvmId, targetName: target.threadName,
+                });
+            }
+        }
+        thread.threadJoin = evidence;
+    }
+    return threads;
+}
+
+export function threadJoinSummary(evidence) {
+    if (!evidence) return null;
+    const suffix = evidence.timed ? ' (timed)' : '';
+    if (evidence.status === 'resolved') return (evidence.targetName || '(unnamed)') + ' (#' + evidence.targetJvmId + ')' + suffix;
+    const reasons = {
+        'missing-waiting-object': 'Waiting object not reported',
+        'multiple-waiting-objects': 'Multiple waiting objects',
+        'identity-collision': 'Multiple matching thread objects',
+        'duplicate-thread-id': 'Duplicate JVM thread ID',
+        'target-not-observed': 'Target not observed in this snapshot',
+    };
+    return (reasons[evidence.reason] || 'Target unresolved') + suffix;
 }

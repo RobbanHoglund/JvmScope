@@ -62,7 +62,14 @@ function recalculate(choose=false){
     model=analyzeGc(parsed,{session:Number($('gcSession').value),pauseBudgetMs:budget});
     if(choose||!model.events.some(e=>e.id===selected)) selected=model.findings.find(f=>f.eventId!==null)?.eventId??model.events.find(e=>e.kind==='pause')?.id??model.events[0].id;
     const s=parsed.sessions.find(s=>s.id===model.session);
-    $('gcMetadata').textContent=`${s.collector} · ${s.version?'Java '+s.version:'Java version not recorded'} · ${parsed.format} logging · ${parsed.lineCount.toLocaleString()} lines`;
+    const metadata = [s.collector];
+    if (s.collector === 'Shenandoah') {
+        metadata.push(s.shenandoahMode ? `Mode ${s.shenandoahMode} (line ${s.shenandoahModeLine})` : 'Mode not recorded');
+    }
+    const runtime = s.version === 8 ? `8 (${s.runtimeVersion})` : s.runtimeVersion;
+    metadata.push(runtime ? `Java ${runtime} (line ${s.runtimeVersionLine})` : 'Java version not recorded');
+    metadata.push(`${parsed.format} logging`, `${parsed.lineCount.toLocaleString()} lines`);
+    $('gcMetadata').textContent = metadata.join(' · ');
     const stats=model.stats;
     const metrics=[['Recorded pauses',stats.pauses.toLocaleString(),'completed stop-the-world phases'],['Longest pause',ms(stats.maxPauseMs),`selected budget ${budget} ms`],['P95 pause',ms(stats.p95PauseMs),stats.pauses<20?'Small sample · nearest-rank estimate':'nearest-rank percentile'],['Observed pause share',stats.pauseShare===null?'Unavailable':stats.pauseShare.toFixed(2)+'%','observed event window · overlapping pauses merged'],['Review markers',model.findings.length.toLocaleString(),'JVM signals & transparent heuristics']];
     $('gcMetrics').replaceChildren(...metrics.map(([label,value,note],i)=>{const box=el('div',undefined,'gc-metric'+(i===4&&model.findings.length?' attention':''));box.append(el('span',label),el('strong',value),el('small',note));return box;}));

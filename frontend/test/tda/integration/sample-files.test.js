@@ -130,10 +130,32 @@ for (const version of [25, 27]) test(`real JDK ${version} mounted virtual thread
     }
 });
 
+for (const format of ['dump-to-file.json', 'dump-to-file-v1.json']) {
+    test(`Temurin 28 EA+26 ${format} keeps recorded CPU fields through the analysis pipeline`, () => {
+        const raw = fixture(`runtime/jdk28-${format}`);
+        const data = JSON.parse(raw).threadDump;
+        const records = data.threadContainers.flatMap(container => container.threads);
+        const result = pipeline(raw);
+        assert.equal(result.analysis.status, 'success');
+        assert.equal(result.dumps[0].threads.length, records.length);
+        assert.ok(records.some(thread => thread.virtual && thread.cpuTime == null));
+        assert.ok(records.some(thread => typeof thread.cpuTime === (data.formatVersion === 2 ? 'number' : 'string')));
+        const byId = new Map(result.dumps[0].threads.map(thread => [String(thread.jvmId), thread]));
+        for (const record of records) {
+            const thread = byId.get(String(record.tid));
+            assert.equal(thread.threadName, record.name);
+            assert.equal(thread.threadObj, record.threadObj);
+            assert.equal(thread.cpuTimeNs, record.cpuTime == null ? null : String(record.cpuTime));
+            assert.equal(thread.cpuRatePercent, null);
+        }
+    });
+}
+
 test('every checked-in runtime sample has integration coverage', () => {
     const expected = [21, 23, 24, 25, 26, 27].flatMap(version =>
         ['thread-print.txt', 'dump-to-file.txt', 'dump-to-file.json'].map(format => `jdk${version}-${format}`));
     expected.push('jdk25-mounted-virtual.json', 'jdk27-mounted-virtual.json', 'jdk27-dump-to-file-v1.json');
+    expected.push('jdk28-dump-to-file.json', 'jdk28-dump-to-file-v1.json');
     assert.deepEqual(readdirSync(join(import.meta.dirname, '..', 'fixtures', 'runtime')).sort(), expected.sort(),
         'Add explicit expectations when adding a new runtime sample format or version');
 });

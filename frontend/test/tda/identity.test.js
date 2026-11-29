@@ -177,3 +177,19 @@ test('indexes exact identifiers instead of comparing every adjacent thread pair'
     assert.equal(result.diagnostics.matchedThreads, threadCount);
     assert.equal(result.diagnostics.identityComparisons, threadCount);
 });
+
+test('different known runtime builds split thread history and collection comparisons even through missing metadata', () => {
+    const dumps = ['28-ea+26', null, '28-ea+27', null, '28-ea+27'].map((build, index) => ({
+        index, processId: '100', runtime: build == null ? null : { runtimeVersion: build },
+        threads: [{ sourceKey: 'snapshot:' + index + ':jvm:42', jvmId: 42 }],
+    }));
+    correlateThreadsAcrossSnapshots(dumps);
+    assert.deepEqual(dumps.map(d => d.correlationProcessSegment), [0, 0, 1, 1, 1]);
+    assert.equal(dumps[1].threads[0].seriesKey, dumps[0].threads[0].seriesKey);
+    assert.equal(dumps[2].threads[0].seriesMatchReason, 'different-runtime-build');
+    assert.notEqual(dumps[2].threads[0].seriesKey, dumps[1].threads[0].seriesKey);
+    assert.equal(dumps[4].threads[0].seriesKey, dumps[2].threads[0].seriesKey);
+    assert.equal(canCompareThreadCollections(dumps[1], dumps[2]), false);
+    assert.equal(canCompareThreadCollections({ runtime: { runtimeVersion: '28+26' } }, { runtime: { runtimeVersion: '28+27' } }), false);
+    assert.equal(canCompareThreadCollections(dumps[0], dumps[1]), true);
+});

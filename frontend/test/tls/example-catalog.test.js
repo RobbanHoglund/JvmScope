@@ -14,7 +14,7 @@ const tdaCounts = {
     'tda-reentrant-lock': [2], 'tda-class-init': [3],
     'tda-idle': [3], 'tda-lifecycle': [2, 2, 2], 'tda-partial': [2, 1],
     'tda-java25-classic': [3], 'tda-java25-plain': [4], 'tda-java26-json': [6],
-    'tda-java27-json': [6], 'tda-java27-virtual': [2],
+    'tda-java28-file-cpu': [10, 10], 'tda-java28-thread-join': [5], 'tda-java27-json': [6], 'tda-java27-virtual': [2],
     'tda-java26-runtime': [30, 30, 30], 'tda-java27-runtime': [28, 28, 28],
 };
 
@@ -68,6 +68,29 @@ for (const sample of THREAD_EXAMPLES) test(`${sample.title} produces its declare
         const timeline = buildCpuTimelineModel({ dumps: result.parsedDumps, series: result.threadSeries, query: 'example-cpu-hot-worker' });
         assert.equal(timeline.series.length, 1);
         assert.deepEqual(timeline.series[0].points.map(point => point.dumpIndex), [1, 2, 3]);
+    }
+    if (sample.id === 'tda-java28-file-cpu') {
+        const workers = result.parsedDumps.map(d => d.threads.find(t => t.threadName === 'example-cpu-worker'));
+        assert.deepEqual(workers.map(t => t.cpuTimeNs), ['21998532', '1530293750']);
+        assert.equal(workers[0].cpuRatePercent, null);
+        assert.equal(workers[1].cpuRateBasis, 'thread-observation');
+        assert.equal(workers[1].cpuDeltaMs, 1508.295218);
+        assert.equal(workers[1].cpuIntervalMs, 1509.616802);
+        assert.equal(workers[1].cpuRatePercent, 99.912456);
+        for (const dump of result.parsedDumps) {
+            const virtual = dump.threads.find(t => t.threadName === 'example-"quoted"-virtual');
+            assert.equal(virtual.isVirtualThread, true);
+            assert.equal(virtual.cpuMs, null);
+            assert.equal(virtual.cpuRatePercent, null);
+        }
+    }
+    if (sample.id === 'tda-java28-thread-join') {
+        assert.equal(sample.origin, 'Synthetic scenario');
+        const threads = result.parsedDumps[0].threads;
+        assert.equal(threads.find(t => t.jvmId === 1).threadJoin.targetJvmId, 23);
+        assert.equal(threads.find(t => t.jvmId === 23).threadJoin.targetJvmId, 25);
+        assert.equal(threads.find(t => t.jvmId === 26).threadJoin, null);
+        assert.ok(threads.every(t => !t.isDeadlocked));
     }
     if (sample.id === 'tda-virtual-workers') {
         assert.equal(sample.origin, 'Controlled capture');

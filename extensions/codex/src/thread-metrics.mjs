@@ -1,12 +1,21 @@
 import { ALLOCATION_RATE_THRESHOLDS, getRunnableCpuThresholdProfile } from '../../../frontend/assets/javautils/tda/classification.js';
 
 const finite = n => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+// File dumps sample each thread independently. Keep these observations on their
+// own source endpoint, including the exact decimal nanoseconds across MCP JSON.
+export function fileThreadFields(thread) {
+    if (!['hotspot-file-json', 'hotspot-file-text'].includes(thread?.format)) return {};
+    return { format: thread.format, threadObj: thread.threadObj ?? null, observationTime: thread.observationTime ?? null,
+        cpuTimeNs: thread.cpuTimeNs ?? null, cpuMs: thread.cpuMs ?? null,
+        ...(thread.threadJoin ? { threadJoin: { ...thread.threadJoin } } : {}) };
+}
 export function sourceEvidence(dump, thread, source) {
     const range = Number.isInteger(thread?.rawStartLine) && thread.rawStartLine > 0
         && Number.isInteger(thread.rawEndLine) && thread.rawEndLine >= thread.rawStartLine
         ? { startLine: dump.sourceStartLine + thread.rawStartLine - 1, endLine: dump.sourceStartLine + thread.rawEndLine - 1 } : null;
     return { snapshotIndex: dump.index, snapshotNumber: dump.index + 1, sourceKey: thread?.sourceKey || null,
-        threadName: thread?.threadName || null, path: source.path, name: source.name, sha256: source.sha256, range };
+        threadName: thread?.threadName || null, path: source.path, name: source.name, sha256: source.sha256, range,
+        ...fileThreadFields(thread) };
 }
 export function threadMeasurements(dump, previous, captures) {
     const source = captures[Number(dump.sourceId.split(':')[1])];
@@ -23,6 +32,7 @@ export function threadMeasurements(dump, previous, captures) {
             current: sourceEvidence(dump, t, source),
             baseline: before ? sourceEvidence(previous, before, captures[Number(previous.sourceId.split(':')[1])]) : null,
             cpu: { status: t.cpuDeltaStatus || 'unavailable', percent: cpuValid ? t.cpuRatePercent : null,
+                basis: t.cpuRateBasis || 'unavailable',
                 intervalMs: cpuValid ? t.cpuIntervalMs : null, uncertaintyMs: cpuValid ? t.cpuIntervalUncertaintyMs : null,
                 quality: t.cpuIntervalQuality, reason: t.cpuIntervalReason },
             allocation: { status: t.allocationDeltaStatus || 'unavailable', bytesPerSecond: exact,
@@ -54,7 +64,8 @@ export function comparisonSummary(snapshot) {
     const cpu = [...rows].sort((a, b) => (b.cpu.percent ?? -1) - (a.cpu.percent ?? -1)).slice(0, 8);
     const allocation = [...rows].sort((a, b) => allocationCeiling(b) - allocationCeiling(a)).slice(0, 8);
     const selected = m.baselineSnapshotIndex == null ? [] : [...new Map([...cpu, ...allocation].map(r => [r.sourceKey, r])).values()];
-    const endpoint = e => e ? { snapshotIndex: e.snapshotIndex, snapshotNumber: e.snapshotNumber, sourceKey: e.sourceKey, range: e.range } : null;
+    const endpoint = e => e ? { snapshotIndex: e.snapshotIndex, snapshotNumber: e.snapshotNumber, sourceKey: e.sourceKey,
+        range: e.range, ...fileThreadFields(e) } : null;
     return { index: snapshot.index, runtime: snapshot.runtime || null, measurements: { baselineSnapshotIndex: m.baselineSnapshotIndex,
         endSnapshotIndex: m.endSnapshotIndex, thresholds: m.thresholds, hotCpuThreads: m.hotCpuThreads, hotAllocationThreads: m.hotAllocationThreads,
         threads: { total: m.threads.total, shown: selected.length, omitted: m.threads.total - selected.length,
@@ -62,7 +73,7 @@ export function comparisonSummary(snapshot) {
             items: selected.map(r => ({ sourceKey: r.sourceKey, seriesKey: r.seriesKey, name: r.name, state: r.state,
                 baseline: endpoint(r.baseline), current: endpoint(r.current),
                 cpu: { percent: r.cpu.percent, intervalMs: r.cpu.intervalMs, uncertaintyMs: r.cpu.uncertaintyMs,
-                    quality: r.cpu.quality, status: r.cpu.status },
+                    quality: r.cpu.quality, status: r.cpu.status, basis: r.cpu.basis },
                 allocation: { bytesPerSecond: r.allocation.bytesPerSecond, boundsBytesPerSecond: r.allocation.boundsBytesPerSecond,
                     intervalMs: r.allocation.intervalMs, quality: r.allocation.quality, status: r.allocation.status } })) },
         qualifications: m.qualifications } };

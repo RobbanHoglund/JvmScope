@@ -5,6 +5,8 @@ import {
     resolveTlsPeerHost,
     summarizeTlsTransportFailure,
     TLS_FAILURE_HIGHLIGHT,
+    TLS_KEY_EXCHANGE_MESSAGE,
+    MISSING_SERVER_CERTIFICATE_DIAGNOSTIC,
     readTlsAlert,
     isTlsCorrelationAmbiguous,
 } from './tls-core.js';
@@ -128,16 +130,140 @@ class Interaction {
         return this.rawLines.length > 0;
     }
 
-    isRealHandshakeInteraction() {
-        return (
+    // The exception is deliberately narrow: exactly one client key-exchange
+    // observation, not an unfinished multi-stage handshake. Unrelated logger
+    // records are not handshake stages.
+    hasIsolatedClientKeyExchange() {
+        if (isTlsCorrelationAmbiguous(this)) return false;
+        const stages = this.observedRecords.filter(record =>
+            /^(?:Produced|Consuming)\s+.*\bhandshake message\b/i.test(record.message));
+        if (stages.length !== 1) return false;
+        const exchange = stages[0].message.match(TLS_KEY_EXCHANGE_MESSAGE);
+        return Boolean(exchange && /ClientKeyExchange$/i.test(exchange[2]));
+    }
+
+    hasHandshakeContext() {
+        return Boolean(
             this.sawClientHello ||
             this.sawServerHello ||
             this.initiatedByLocal ||
             this.initiatedByPeer ||
             this.sawHandshakeFinished ||
             this.sawCertRequest ||
-            this.failureReason || this.failureEvidence.some(evidence => evidence.key === 'socket_timeout')
+            this.failureReason || this.failureEvidence.some(evidence => evidence.key === 'socket_timeout') ||
+            (this.observedRecords.some(record => TLS_KEY_EXCHANGE_MESSAGE.test(record.message))
+                && !this.hasIsolatedClientKeyExchange())
         );
+    }
+
+    isRealHandshakeInteraction() {
+        // Retention and attribution are distinct. Even an isolated exchange
+        // stays in the report, with an unknown outcome.
+        return this.hasHandshakeContext()
+            || this.observedRecords.some(record => TLS_KEY_EXCHANGE_MESSAGE.test(record.message));
+    }
+
+    // The isolated ClientKeyExchange exception needs protocol-appropriate
+    // evidence of a fresh handshake BEFORE its first Finished or terminal
+    // failure. TLS 1.3 and abbreviated TLS 1.2 have no ClientKeyExchange.
+    // See RFC 8446 section 2 and RFC 5246 section 7.3. This is a conservative
+    // thread-based heuristic, not a wire connection identifier.
+    freshHandshakeEvidence() {
+        if (isTlsCorrelationAmbiguous(this)) return null;
+        const headerLine = record => record.sourceStart + record.prefixLength - 1;
+        const bodyField = (record, pattern) => {
+            for (let offset = record.prefixLength; offset < record.rawEnd - record.rawStart; offset++) {
+                const line = this.rawLines[record.rawStart + offset];
+                if (/^\)\s*$/.test(line)) break;
+                const match = line.match(pattern);
+                if (match) return { value: match[1], line: record.sourceStart + offset };
+            }
+            return null;
+        };
+        const sessionId = record => bodyField(record, /^\s*"session id"\s*:\s*"((?:[0-9a-f]{2}){1,32})"\s*,?\s*$/i);
+        let clientAction = null, clientHello = null, serverHello = null;
+        let clientId = null, serverId = null, version = null, versionConflict = false;
+        let clientExchange = null, encryptedExtensions = null, legacyFlight = false, fullFlight = false, resumptionRejected = false;
+        const noteVersion = field => {
+            if (!field) return;
+            const normalized = field.value.toLowerCase();
+            if (version && version.value !== normalized) versionConflict = true;
+            if (!version) version = { ...field, value: normalized };
+        };
+        const evidenceAt = (terminal = null, finished = null) => {
+            if (!clientHello || !serverHello || versionConflict) return null;
+            const firstFinishedMatches = role => !finished || (
+                (finished[2] == null || finished[2].toLowerCase() === role)
+                && (finished[1].toLowerCase() === clientAction) === (role === 'client')
+            );
+            const result = (basis, extra) => ({
+                basis,
+                sourceLines: [...new Set([clientHello, serverHello, version?.line, ...extra,
+                    terminal && headerLine(terminal)].filter(Number.isInteger))].sort((a, b) => a - b),
+            });
+            if (version?.value === 'tlsv1.3') {
+                return !legacyFlight && encryptedExtensions && firstFinishedMatches('server')
+                    ? result('tls13-encrypted-extensions', [encryptedExtensions]) : null;
+            }
+            if (encryptedExtensions) return null;
+            if (clientExchange && firstFinishedMatches('client')) {
+                return result('full-client-key-exchange', [clientExchange]);
+            }
+            // In TLS 1.2 a non-empty session ID echoed by the server supports
+            // an abbreviated exchange. A ticket offer/capability message or
+            // TLS 1.3's legacy session ID echo does NOT prove resumption.
+            if (version?.value === 'tlsv1.2' && clientId && serverId
+                && clientId.value.toLowerCase() === serverId.value.toLowerCase()
+                && !resumptionRejected && !fullFlight && firstFinishedMatches('server')) {
+                return result('tls12-resumed-session-id', [clientId.line, serverId.line]);
+            }
+            return null;
+        };
+        for (const record of this.observedRecords) {
+            const { message } = record;
+            const client = message.match(/^(Produced|Consuming) ClientHello\b/i);
+            if (client) {
+                clientAction = client[1].toLowerCase();
+                clientHello = headerLine(record);
+                clientId = sessionId(record);
+                serverHello = serverId = version = clientExchange = encryptedExtensions = null;
+                versionConflict = legacyFlight = fullFlight = resumptionRejected = false;
+                continue;
+            }
+            if (!clientAction) continue;
+            const server = message.match(/^(Produced|Consuming) ServerHello\b/i);
+            if (server) {
+                if (server[1].toLowerCase() === clientAction) return null;
+                serverHello = headerLine(record);
+                serverId = sessionId(record);
+                // Only a server-selected version or an explicit negotiation
+                // diagnostic qualifies, not an offered or compatibility version.
+                noteVersion(bodyField(record, /^\s*"selected version"\s*:\s*\[?"?(TLSv1(?:\.[0-3])?)"?\]?\s*,?\s*$/i));
+            }
+            const negotiated = message.match(/^Negotiated (?:protocol version|TLS version):?\s*(TLSv1(?:\.[0-3])?)\b/i);
+            if (negotiated) noteVersion({ value: negotiated[1], line: headerLine(record) });
+            if (/^Session not resumed\b/i.test(message)) resumptionRejected = true;
+            const exchange = message.match(TLS_KEY_EXCHANGE_MESSAGE);
+            if (exchange || /^(?:Produced|Consuming) ServerHelloDone\b/i.test(message)) {
+                legacyFlight = fullFlight = true;
+                if (exchange && serverHello && /ClientKeyExchange$/i.test(exchange[2])
+                    && exchange[1].toLowerCase() === clientAction) clientExchange = headerLine(record);
+            }
+            if (/^(?:Produced|Consuming) (?:(?:client|server) )?(?:Certificate|CertificateRequest|CertificateVerify|CompressedCertificate)\b/i.test(message)) fullFlight = true;
+            const encrypted = message.match(/^(Produced|Consuming) EncryptedExtensions (?:handshake )?message\b/i);
+            if (encrypted) {
+                if (!serverHello || encrypted[1].toLowerCase() === clientAction) return null;
+                encryptedExtensions = headerLine(record);
+            }
+            const finished = message.match(/^(Produced|Consuming) (?:(client|server) )?Finished handshake message\b/i);
+            const alert = readTlsAlert(message, this.rawLines.slice(record.rawStart, record.rawEnd),
+                { tlsVersion: version?.value === 'tlsv1.3' ? 'TLSv1.3' : null });
+            if (finished || /^Handshake (?:completed|finished)\b/i.test(message)
+                || classifyTlsFailureEvidence(message)?.promotesHandshakeFailure || alert?.isFailure) {
+                return evidenceAt(record, finished);
+            }
+        }
+        return evidenceAt();
     }
 	
 	captureProducedClientCertificateSubject(text) {
@@ -299,7 +425,7 @@ class Interaction {
 		this.captureProducedClientCertificateSubject(pl?.msg || line);
 		
         // highlights
-        if ((pl || this._failureDetails) && TLS_FAILURE_HIGHLIGHT.test(line)) {
+        if ((pl || this._failureDetails) && (TLS_FAILURE_HIGHLIGHT.test(line) || MISSING_SERVER_CERTIFICATE_DIAGNOSTIC.test(text))) {
             this.warningHighlights.push(line);
         }
 
@@ -480,8 +606,25 @@ export function splitIntoInteractionsFromLines(lines) {
     const result = [];
     const currentByThread = new Map();
     const records = readTlsRecords(lines);
+    const orphanBefore = new Map();
+    // Resolve a tentative isolated-record boundary before the next boundary
+    // or finalization, so uncertainty cannot be lost across several groups.
+    const reconcileOrphan = interaction => {
+        const prior = orphanBefore.get(interaction);
+        if (!prior) return;
+        orphanBefore.delete(interaction);
+        const evidence = interaction.freshHandshakeEvidence();
+        if (evidence) {
+            interaction.orphanBoundaryEvidence = evidence;
+            return;
+        }
+        const warning = 'An isolated ClientKeyExchange precedes this ClientHello without sufficient fresh protocol-specific handshake evidence; later records may belong to the earlier connection.';
+        prior.markCorrelationAmbiguous(warning);
+        interaction.markCorrelationAmbiguous(warning);
+    };
     const finish = key => {
         const interaction = currentByThread.get(key);
+        if (interaction) reconcileOrphan(interaction);
         if (interaction?.isRealHandshakeInteraction()) result.push(interaction);
         currentByThread.delete(key);
     };
@@ -491,23 +634,28 @@ export function splitIntoInteractionsFromLines(lines) {
         let current = currentByThread.get(key);
         const clientHello = /^(?:Produced|Consuming|Legacy) ClientHello\b/.test(pl.msg);
         let boundaryWarning = null;
+        let isolatedPredecessor = null;
         if (clientHello && current?.hasAnyContent()) {
             if (current.sawClientHello && current.helloRetryPending && !current.sawHandshakeFinished && !current.failureReason) current.helloRetryPending = false;
             else {
+                reconcileOrphan(current);
                 // A JVM thread is not a connection ID. A new ClientHello cannot
                 // retire an unfinished handshake or make its later records attributable.
-                if (current.isRealHandshakeInteraction()
+                if (current.hasHandshakeContext()
                     && (isTlsCorrelationAmbiguous(current) || (!current.sawHandshakeFinished && !current.failureReason))) {
                     boundaryWarning = pl.format === 'legacy'
                         ? 'A new legacy ClientHello follows an unresolved handshake; subsequent records have no reliable connection identity.'
                         : 'A new ClientHello shares a JVM thread with an unresolved handshake; subsequent records have no reliable connection identity.';
                     current.markCorrelationAmbiguous(boundaryWarning);
+                } else if (!current.hasHandshakeContext() && current.hasIsolatedClientKeyExchange()) {
+                    isolatedPredecessor = current;
                 }
                 finish(key);
                 current = null;
             }
         }
         if (!current) { current = new Interaction(); currentByThread.set(key, current); }
+        if (isolatedPredecessor) orphanBefore.set(current, isolatedPredecessor);
         if (boundaryWarning) current.markCorrelationAmbiguous(boundaryWarning, pl.format === 'legacy' ? 'ambiguous-legacy' : 'ambiguous-thread');
         current.observedRecords.push({
             message: pl.msg, epochMillis: pl.epochMillis, tsRaw: pl.tsRaw,

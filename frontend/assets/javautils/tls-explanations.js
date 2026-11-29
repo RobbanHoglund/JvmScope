@@ -1,4 +1,4 @@
-import { matchTlsFailureReason } from './tls-core.js';
+import { matchTlsFailureReason, MISSING_SERVER_CERTIFICATE_DIAGNOSTIC } from './tls-core.js';
 import { TLS_ISSUE_CATALOG, LOCAL_FATAL_EXPLANATION } from './tls-issue-catalog.js';
 
 // Compatibility projection: stable keys and the existing newline-delimited format.
@@ -60,6 +60,9 @@ function resolveIssueExplanation(issueText) {
     // A bare catalogue key does not establish which endpoint sent an alert.
     const endpoint = locallyRaised ? 'the local JVM'
         : receivedAlert ? 'the remote peer' : 'the endpoint that sent the alert';
+    if (!receivedAlert && MISSING_SERVER_CERTIFICATE_DIAGNOSTIC.test(text)) {
+        return { key: 'Missing server Certificate before ServerKeyExchange', endpoint, locallyRaised };
+    }
 
     // A local diagnostic reason is more specific than its enclosing alert category,
     // regardless of the lengths of their catalogue keys. Received alerts keep their

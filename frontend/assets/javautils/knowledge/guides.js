@@ -39,7 +39,7 @@ export const GUIDES = {
         does: [
             {type:'table',caption:'Choose the question before the filename',headers:['Question','Collect','Important blind spot'],rows:[
                 ['Which platform threads depend on a lock owner?','jcmd PID Thread.print -l, with -e only when target help supports it','Not an inventory of all unmounted virtual threads.'],
-                ['Which virtual tasks and stacks were observed?','Thread.dump_to_file plain/JSON where available','No per-thread CPU/allocation counters; threads are sampled separately.'],
+                ['Which virtual tasks and stacks were observed?','Thread.dump_to_file plain/JSON where available','Threads are sampled separately. Java 21–27 file dumps omit CPU and allocation counters. JDK 28 EA builds with JDK-8394915 can supply platform-thread CPU time.'],
                 ['Which thread consumed CPU during the symptom?','Comparable timed counters plus a CPU profile/JFR','RUNNABLE or a recurring stack is not measured CPU usage.'],
             ]},
         ],

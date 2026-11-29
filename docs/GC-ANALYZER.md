@@ -59,6 +59,11 @@ first-to-last observed event window. It is **not** GC CPU, whole-JVM uptime,
 application throughput, all safepoints, or request latency. A short capture may
 give an unrepresentative p95/share. Missing values remain unknown.
 
+The selected JVM segment shows its full build and Shenandoah mode when its
+initialization records supply them. Use the cited lines to verify `generational`
+or `satb`. A cropped file may start after JVM initialization. In that case the
+mode can remain unknown. [JDK 17 and 28 EA evidence](JVMSCOPE-EVOLVE-JDK28.md).
+
 ## Compatibility and limits
 
 Sun/OpenJDK **HotSpot**: legacy Java 8 and unified Java 9–27 logging. Tested

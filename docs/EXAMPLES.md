@@ -12,12 +12,12 @@ The original quick **Sample / Full sample** buttons remain available.
 
 ## Available examples
 
-TDA has 15 examples: the original three-snapshot overview, a confirmed monitor
+TDA has 19 examples: the original three-snapshot overview, a confirmed monitor
 deadlock, persistent monitor contention, ReentrantLock contention, a class
 initialization stall, four real CPU-hot snapshots, five real virtual workers,
 idle workers, thread identity over
 time, a partial snapshot, and controlled Java 25/26/27 classic, text and JSON
-captures including a mounted virtual thread.
+captures including a mounted virtual thread. The Temurin 28+26 example compares two real file dumps. Select **Java 28 EA · CPU between two file dumps**, choose the second snapshot and inspect `example-cpu-worker`. [Capture and expected values](JVMSCOPE-EVOLVE-JDK28.md). Select **Java 28 EA · Thread.join dependency chain** for a synthetic two-hop termination dependency (platform and virtual target), a same-name distractor, and a plain Object.wait negative control.
 
 TLS has 20 examples: the original mixed-outcome overview, controlled Java
 25/26/27 success, trust failure, optional/required client authentication,

@@ -2,6 +2,19 @@
 // Keep matching priorities and endpoint resolution in tls-explanations.js.
 export const TLS_ISSUE_CATALOG = [
     {
+        id: 'missing-server-certificate-before-key-exchange',
+        matchKey: 'Missing server Certificate before ServerKeyExchange',
+        sections: [
+            { id: 'meaning', title: 'Meaning', paragraphs: [
+                'The JSSE client explicitly reported that it had no server X.509 credentials when processing the DH or ECDH ServerKeyExchange in a certificate-authenticated handshake.',
+            ] },
+            { id: 'checks', title: 'What to check', bullets: [
+                'Inspect the local fatal message or exception and its source line. Check the negotiated cipher suite and compare the handshake records from both endpoints.',
+                'A partial capture can omit the Certificate record. The unexpected_message alert by itself does not identify which message was missing.',
+            ] },
+        ],
+    },
+    {
         id: 'bad-certificate-status-response',
         matchKey: 'bad_certificate_status_response',
         sections: [

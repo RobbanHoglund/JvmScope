@@ -1,0 +1,60 @@
+{
+  "runtime": "Eclipse Temurin 28+26-202611261755, 28-beta+26-ea, HotSpot, Linux x86_64",
+  "jdkArchiveSha256": "0819ec1d56a5c102d6312c844bd9a0a6732d43bf6edbbc1f5c75db006952bdb4",
+  "jdkSources": "https://github.com/adoptium/jdk/tree/210f8d33491f",
+  "workload": "tools/gc-samples/GcWorkload.java",
+  "workloadSha256": "fb0dabad1587ecdf0be5477a4bc18a055e3ae439eb70c8be50b44e18f0f61213",
+  "compile": "javac -d . tools/gc-samples/GcWorkload.java",
+  "excerpt": "Unedited bytes from the beginning of each log through the Concurrent GC record for GC(0), inclusive. Source line numbers are preserved.",
+  "cases": [
+    {
+      "file": "default.txt",
+      "command": "java -XX:ActiveProcessorCount=2 -Xms32m -Xmx32m -XX:+UseShenandoahGC -Xlog:gc,gc+init=info:file=default.log:uptime,level,tags -cp . GcWorkload default.oracle",
+      "mode": "generational",
+      "lines": 31,
+      "sha256": "db31ca5dc7e2b721937057c17c60fac8c84ab24c78b1a684e6fa20f3caeb3531",
+      "fullLogSha256": "ad8b9e8d2f2d2a3ab928f198f8f46546cd8ffc25a02fb458519828a52c514cd2",
+      "fullWorkloadOracle": [
+        "runtime=28-beta+26-ea",
+        "vendor=Eclipse Adoptium",
+        "vm=OpenJDK 64-Bit Server VM",
+        "pressureReached=true",
+        "collector=Shenandoah Pauses|count=912|timeMs=10",
+        "collector=Shenandoah Cycles|count=292|timeMs=110"
+      ]
+    },
+    {
+      "file": "generational.txt",
+      "command": "java -XX:ActiveProcessorCount=2 -Xms32m -Xmx32m -XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational -Xlog:gc,gc+init=info:file=generational.log:uptime,level,tags -cp . GcWorkload generational.oracle",
+      "mode": "generational",
+      "lines": 31,
+      "sha256": "9605128e6d14d7952678b75550578dea3836c8165b862d15daa4310d212c9a36",
+      "fullLogSha256": "8b6f319a48c97d3427085e2d93f7a7d6b2c194ddbcd51d000b6ef6e16f4e6f2b",
+      "fullWorkloadOracle": [
+        "runtime=28-beta+26-ea",
+        "vendor=Eclipse Adoptium",
+        "vm=OpenJDK 64-Bit Server VM",
+        "pressureReached=true",
+        "collector=Shenandoah Pauses|count=1580|timeMs=17",
+        "collector=Shenandoah Cycles|count=509|timeMs=245"
+      ]
+    },
+    {
+      "file": "satb.txt",
+      "command": "java -XX:ActiveProcessorCount=2 -Xms32m -Xmx32m -XX:+UseShenandoahGC -XX:ShenandoahGCMode=satb -Xlog:gc,gc+init=info:file=satb.log:uptime,level,tags -cp . GcWorkload satb.oracle",
+      "mode": "satb",
+      "lines": 27,
+      "sha256": "ea7e6b29c198ecf0f33276d8e1ad0545f8c39352320d15a1bb6dab9fff05bac4",
+      "fullLogSha256": "b2a6aa6b6b46784b769f1e3cb84dfff7986508f394e1a2975fc1aa8fccf83c97",
+      "fullWorkloadOracle": [
+        "runtime=28-beta+26-ea",
+        "vendor=Eclipse Adoptium",
+        "vm=OpenJDK 64-Bit Server VM",
+        "pressureReached=true",
+        "collector=Shenandoah Pauses|count=1288|timeMs=15",
+        "collector=Shenandoah Cycles|count=398|timeMs=496"
+      ]
+    }
+  ],
+  "jdkArchive": "https://github.com/adoptium/temurin28-binaries/releases/download/jdk-28%2B26-ea-beta/OpenJDK-jdk_x64_linux_hotspot_28_26-ea.tar.gz"
+}

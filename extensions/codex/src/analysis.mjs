@@ -1,9 +1,11 @@
 import { analyzeThreadDumpData } from '../../../frontend/assets/javautils/tda/analysis.js';
 import { analyzeTlsLog } from '../../../frontend/assets/javautils/tls-parser.js';
+import { MISSING_SERVER_CERTIFICATE_DIAGNOSTIC, TLS_KEY_EXCHANGE_MESSAGE, isTlsCorrelationAmbiguous } from '../../../frontend/assets/javautils/tls-core.js';
+import { tlsObservedSequence } from '../../../frontend/assets/javautils/tls-sequence-model.js';
 import { explainIssueSections } from '../../../frontend/assets/javautils/tls-explanations.js';
 import { parseGcLog, analyzeGc } from '../../../frontend/assets/javautils/gc/parser.js';
 import { sourceInfo } from './captures.mjs';
-import { threadMeasurements } from './thread-metrics.mjs';
+import { threadMeasurements, fileThreadFields } from './thread-metrics.mjs';
 import { stackContext } from './stack-context.mjs';
 
 export function page(items, offset = 0, limit = 10) {
@@ -38,16 +40,15 @@ export function analyzeThreads(captures, { offset = 0, limit = 10, includeCached
             facts: page(f.facts || [], 0, 20), resourceIds: page(f.resourceIds || [], 0, 20),
             threads: page((f.threads || []).map(ref => {
                 const t = findThread(ref);
-                // JSON dumps have no physical per-thread source range in the parser.
                 const lines = evidenceFor(t);
-                return { ...ref, startLine: lines?.startLine ?? null, endLine: lines?.endLine ?? null };
+                return { ...ref, startLine: lines?.startLine ?? null, endLine: lines?.endLine ?? null, ...fileThreadFields(t) };
             }), 0, 20),
         }));
         // Keep ordinary threads inspectable even when no rule produces a finding.
         // This source-ordered list is independent of the bounded rate-leader list.
         const inventory = d.threads.slice(0, 200).map(t => ({ sourceKey: t.sourceKey, name: t.threadName,
             state: t.javaState || null, topFrame: t.topFrame || null, stackFrames: t.stackFrames,
-            range: evidenceFor(t), stackContext: stackContext(t.stackLines, t.javaState) }));
+            range: evidenceFor(t), ...fileThreadFields(t), stackContext: stackContext(t.stackLines, t.javaState) }));
         return { measurements: threadMeasurements(d, result.parsedDumps[position - 1], captures),
             threadInventory: { total: d.threads.length, shown: inventory.length, omitted: d.threads.length - inventory.length,
                 items: inventory, selection: 'First 200 parsed thread records in source order; omitted records are not searched or displayed. Inspect the original capture for other records.' },
@@ -81,16 +82,32 @@ export function analyzeTls(captures, { offset = 0, limit = 10 } = {}) {
     if (result.status === 'unsupported') throw new Error(result.warnings.join(' '));
     const interactions = result.interactions.map(i => {
         const records = i.observedRecords || [];
-        const evidence = records.filter(r => /fatal|exception|failed|failure|negotiated protocol/i.test(r.message)).map(r => ({
-            startLine: r.sourceStart + 1, endLine: r.sourceStart + r.rawEnd - r.rawStart, message: r.message,
+        const last = records.at(-1);
+        const boundaryLines = i.orphanBoundaryEvidence?.sourceLines || [];
+        const evidence = records.filter(r => /fatal|exception|failed|failure|negotiated protocol/i.test(r.message)
+            || TLS_KEY_EXCHANGE_MESSAGE.test(r.message)
+            || boundaryLines.some(line => line >= r.sourceStart && line < r.sourceStart + r.rawEnd - r.rawStart)
+            // These are raw observations, not connection-attributed stages.
+            || (isTlsCorrelationAmbiguous(i) && /^(?:Produced|Consuming) (?:client |server )?Finished handshake message\b/i.test(r.message))).map(r => ({
+            startLine: r.sourceStart + r.prefixLength - 1, endLine: r.sourceStart + r.rawEnd - r.rawStart - 1, message: r.message,
         }));
+        if (i.failureEvidence.some(e => e.key === 'fatal_missing_server_certificate')) {
+            const headers = new Set(evidence.map(e => e.startLine));
+            for (const event of tlsObservedSequence(i)) {
+                if (!headers.has(event.sourceLine) && MISSING_SERVER_CERTIFICATE_DIAGNOSTIC.test(event.title)) {
+                    evidence.push({ startLine: event.sourceLine, endLine: event.sourceLine, message: event.title });
+                }
+            }
+            evidence.sort((a, b) => a.startLine - b.startLine);
+        }
         return { id: i.id, outcome: i.outcome, direction: i.direction, tlsVersion: i.tlsVersion,
             cipherSuite: i.cipherSuite, peerHost: i.peerHost, peerHostSource: i.peerHostSource,
             correlationQuality: i.correlationQuality, correlationWarnings: i.correlationWarnings,
+            ...(i.orphanBoundaryEvidence ? { orphanBoundaryEvidence: i.orphanBoundaryEvidence } : {}),
             timeQuality: i.timeQuality, durationMs: i.durationMs, failureReason: i.failureReason,
             explanation: i.failureReason ? explainIssueSections(i.failureReason) : null,
-            startLine: records.length ? records.reduce((n, r) => Math.min(n, r.sourceStart), Infinity) + 1 : null,
-            endLine: records.length ? records.reduce((n, r) => Math.max(n, r.sourceStart + r.rawEnd - r.rawStart), 0) : null,
+            startLine: records[0]?.sourceStart ?? null,
+            endLine: last ? last.sourceStart + last.rawEnd - last.rawStart - 1 : null,
             evidence: page(evidence, 0, 20) };
     });
     return { ...overview(captures), analyzer: 'tls', status: result.status, warnings: result.warnings,
@@ -99,8 +116,9 @@ export function analyzeTls(captures, { offset = 0, limit = 10 } = {}) {
             'Interleaved records inside a source range may belong to other connections. A ClientHello or Finished alone does not establish final success.'] };
 }
 
-export function analyzeGarbageCollection(captures, { session = 0, pauseBudgetMs = 200, offset = 0, limit = 10 } = {}) {
+export function analyzeGarbageCollection(captures, { session: requestedSession, pauseBudgetMs = 200, offset = 0, limit = 10 } = {}) {
     const parsed = parseGcLog(captures[0].text);
+    const session = requestedSession ?? parsed.sessions[0].id;
     if (!parsed.sessions.some(s => s.id === session)) throw new Error('Unknown JVM session. Use a session id returned in sessions.');
     const analysis = analyzeGc(parsed, { session, pauseBudgetMs });
     const eventsById = new Map(analysis.events.map(event => [event.id, event]));

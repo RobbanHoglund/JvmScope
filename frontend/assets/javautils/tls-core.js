@@ -1,4 +1,17 @@
+// SunJSSE includes the key exchange algorithm in its TLS 1.2 message headers.
+export const TLS_KEY_EXCHANGE_MESSAGE = /^(Produced|Consuming)\s+((?:(?:DH|ECDH|ECDHE|RSA)\s+)?ClientKeyExchange|(?:(?:DH|ECDH)\s+)?ServerKeyExchange)\s+handshake message\b/i;
+
+// JDK-8393456 emits this diagnostic from the client's (EC)DH consumer.
+// A bare unexpected_message alert carries no information about certificates.
+export const MISSING_SERVER_CERTIFICATE_DIAGNOSTIC = /(?:^\s*|\bFatal\s+\(UNEXPECTED_MESSAGE\):\s*|\bSSL(?:Protocol|Handshake)Exception:\s*(?:\(unexpected_message\)\s*)?)No X\.509 credentials negotiated for (?:EC)?DH ServerKeyExchange: missing Certificate(?=\s*(?:$|[("]))/i;
+
 const FAILURE_REASON_RULES = Object.freeze([
+    {
+        key: 'fatal_missing_server_certificate',
+        priority: 96,
+        regex: MISSING_SERVER_CERTIFICATE_DIAGNOSTIC,
+        normalize: match => match[0].trim(),
+    },
     {
         key: 'tls13_fatal_alert',
         priority: 94,

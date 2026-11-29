@@ -1,0 +1,159 @@
+34
+2026-11-29T10:32:22.455326856Z
+28-beta+26-ea
+
+#3 "main" <java.lang.Thread@251a69d7> RUNNABLE cpuTime=51486270 2026-11-29T10:32:22.463569293Z
+    at java.base/jdk.internal.vm.ThreadSnapshot.create(Native Method)
+    at java.base/jdk.internal.vm.ThreadSnapshot.of(ThreadSnapshot.java:64)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThread(ThreadDumper.java:181)
+    at java.base/jdk.internal.vm.ThreadDumper.lambda$dumpThreads$0(ThreadDumper.java:176)
+    at java.base/java.util.stream.ReferencePipeline$2$1.accept(ReferencePipeline.java:197)
+    at java.base/java.util.Spliterators$ArraySpliterator.forEachRemaining(Spliterators.java:1024)
+    at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570)
+    at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560)
+    at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.forEachRemaining(StreamSpliterators.java:315)
+    at java.base/java.util.stream.Streams$ConcatSpliterator.forEachRemaining(Streams.java:734)
+    at java.base/java.util.stream.ReferencePipeline$Head.forEach(ReferencePipeline.java:803)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:176)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:172)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:155)
+    at jdk.management/com.sun.management.internal.HotSpotDiagnostic.dumpThreads(HotSpotDiagnostic.java:162)
+    at jdk.management/com.sun.management.internal.HotSpotDiagnostic.dumpThreads(HotSpotDiagnostic.java:156)
+    at CaptureFileDumpCpu.main(CaptureFileDumpCpu.java:32)
+
+#11 "Reference Handler" <java.lang.ref.Reference$ReferenceHandler@7229724f> RUNNABLE cpuTime=136688 2026-11-29T10:32:22.465401882Z
+    at java.base/java.lang.ref.Reference.waitForReferencePendingList(Native Method)
+    at java.base/java.lang.ref.Reference.processPendingReferences(Reference.java:250)
+    at java.base/java.lang.ref.Reference$ReferenceHandler.run(Reference.java:212)
+
+#12 "Finalizer" <java.lang.ref.Finalizer$FinalizerThread@119d7047> WAITING cpuTime=428653 2026-11-29T10:32:22.465655150Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    - waiting on <java.lang.Object@b730349>
+    at java.base/java.lang.Object.wait(Object.java:467)
+    at java.base/java.lang.Object.wait(Object.java:420)
+    at java.base/java.lang.ref.ReferenceQueue.remove0(ReferenceQueue.java:136)
+    at java.base/java.lang.ref.ReferenceQueue.remove(ReferenceQueue.java:214)
+    at java.base/java.lang.ref.Finalizer$FinalizerThread.run(Finalizer.java:165)
+
+#13 "Signal Dispatcher" <java.lang.Thread@776ec8df> RUNNABLE cpuTime=56007 2026-11-29T10:32:22.465836059Z
+
+#18 "Notification Thread" <java.lang.Thread@4eec7777> RUNNABLE cpuTime=88140 2026-11-29T10:32:22.465883029Z
+
+#19 "Common-Cleaner" <jdk.internal.misc.InnocuousThread@3b07d329> TIMED_WAITING cpuTime=241895 2026-11-29T10:32:22.465946103Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    - waiting on <java.lang.Object@4fe570b5>
+    at java.base/java.lang.Object.wait(Object.java:467)
+    at java.base/java.lang.ref.ReferenceQueue.remove0(ReferenceQueue.java:122)
+    at java.base/java.lang.ref.ReferenceQueue.remove(ReferenceQueue.java:200)
+    at java.base/jdk.internal.ref.CleanerImpl.run(CleanerImpl.java:146)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
+    at java.base/jdk.internal.misc.InnocuousThread.run(InnocuousThread.java:148)
+
+#20 "example-cpu-worker" <java.lang.Thread@41629346> RUNNABLE cpuTime=21998532 2026-11-29T10:32:22.466276445Z
+    at CaptureFileDumpCpu.lambda$main$0(CaptureFileDumpCpu.java:20)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
+
+#21 "VirtualThread-unblocker" <jdk.internal.misc.InnocuousThread@404b9385> RUNNABLE cpuTime=92297 2026-11-29T10:32:22.466380600Z
+    at java.base/java.lang.VirtualThread.takeVirtualThreadListToUnblock(Native Method)
+    at java.base/java.lang.VirtualThread.unblockVirtualThreads(VirtualThread.java:1417)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
+    at java.base/jdk.internal.misc.InnocuousThread.run(InnocuousThread.java:148)
+
+#22 "example-\"quoted\"-virtual" virtual <java.lang.VirtualThread@6d311334> WAITING cpuTime=-1 2026-11-29T10:32:22.466562952Z
+    at java.base/java.lang.VirtualThread.park(VirtualThread.java:765)
+    - parking to wait for <java.util.concurrent.CountDownLatch$Sync@682a0b20>
+    at java.base/java.lang.System$1.parkVirtualThread(System.java:2321)
+    at java.base/java.util.concurrent.locks.LockSupport.park(LockSupport.java:221)
+    at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.acquire(AbstractQueuedSynchronizer.java:790)
+    at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.acquireSharedInterruptibly(AbstractQueuedSynchronizer.java:1140)
+    at java.base/java.util.concurrent.CountDownLatch.await(CountDownLatch.java:230)
+    at CaptureFileDumpCpu.lambda$main$1(CaptureFileDumpCpu.java:25)
+    at java.base/java.lang.VirtualThread.run(VirtualThread.java:470)
+
+#23 "ForkJoinPool-1-worker-1" <jdk.internal.misc.CarrierThread@7699a589> TIMED_WAITING cpuTime=474091 2026-11-29T10:32:22.468432277Z
+    at java.base/jdk.internal.misc.Unsafe.park(Native Method)
+    - parking to wait for <java.util.concurrent.ForkJoinPool@58372a00>
+    at java.base/java.util.concurrent.ForkJoinPool.awaitWork(ForkJoinPool.java:2109)
+    at java.base/java.util.concurrent.ForkJoinPool.deactivate(ForkJoinPool.java:2063)
+    at java.base/java.util.concurrent.ForkJoinPool.runWorker(ForkJoinPool.java:2027)
+    at java.base/java.util.concurrent.ForkJoinWorkerThread.run(ForkJoinWorkerThread.java:187)
+
+34
+2026-11-29T10:32:23.973780598Z
+28-beta+26-ea
+
+#3 "main" <java.lang.Thread@251a69d7> RUNNABLE cpuTime=62775513 2026-11-29T10:32:23.974995679Z
+    at java.base/jdk.internal.vm.ThreadSnapshot.create(Native Method)
+    at java.base/jdk.internal.vm.ThreadSnapshot.of(ThreadSnapshot.java:64)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThread(ThreadDumper.java:181)
+    at java.base/jdk.internal.vm.ThreadDumper.lambda$dumpThreads$0(ThreadDumper.java:176)
+    at java.base/java.util.stream.ReferencePipeline$2$1.accept(ReferencePipeline.java:197)
+    at java.base/java.util.Spliterators$ArraySpliterator.forEachRemaining(Spliterators.java:1024)
+    at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570)
+    at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560)
+    at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.forEachRemaining(StreamSpliterators.java:315)
+    at java.base/java.util.stream.Streams$ConcatSpliterator.forEachRemaining(Streams.java:734)
+    at java.base/java.util.stream.ReferencePipeline$Head.forEach(ReferencePipeline.java:803)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:176)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:172)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:155)
+    at jdk.management/com.sun.management.internal.HotSpotDiagnostic.dumpThreads(HotSpotDiagnostic.java:162)
+    at jdk.management/com.sun.management.internal.HotSpotDiagnostic.dumpThreads(HotSpotDiagnostic.java:156)
+    at CaptureFileDumpCpu.main(CaptureFileDumpCpu.java:34)
+
+#11 "Reference Handler" <java.lang.ref.Reference$ReferenceHandler@7229724f> RUNNABLE cpuTime=136688 2026-11-29T10:32:23.975403978Z
+    at java.base/java.lang.ref.Reference.waitForReferencePendingList(Native Method)
+    at java.base/java.lang.ref.Reference.processPendingReferences(Reference.java:250)
+    at java.base/java.lang.ref.Reference$ReferenceHandler.run(Reference.java:212)
+
+#12 "Finalizer" <java.lang.ref.Finalizer$FinalizerThread@119d7047> WAITING cpuTime=428653 2026-11-29T10:32:23.975514072Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    - waiting on <java.lang.Object@b730349>
+    at java.base/java.lang.Object.wait(Object.java:467)
+    at java.base/java.lang.Object.wait(Object.java:420)
+    at java.base/java.lang.ref.ReferenceQueue.remove0(ReferenceQueue.java:136)
+    at java.base/java.lang.ref.ReferenceQueue.remove(ReferenceQueue.java:214)
+    at java.base/java.lang.ref.Finalizer$FinalizerThread.run(Finalizer.java:165)
+
+#13 "Signal Dispatcher" <java.lang.Thread@776ec8df> RUNNABLE cpuTime=56007 2026-11-29T10:32:23.975607341Z
+
+#18 "Notification Thread" <java.lang.Thread@4eec7777> RUNNABLE cpuTime=88140 2026-11-29T10:32:23.975655913Z
+
+#19 "Common-Cleaner" <jdk.internal.misc.InnocuousThread@3b07d329> TIMED_WAITING cpuTime=241895 2026-11-29T10:32:23.975695292Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    - waiting on <java.lang.Object@4fe570b5>
+    at java.base/java.lang.Object.wait(Object.java:467)
+    at java.base/java.lang.ref.ReferenceQueue.remove0(ReferenceQueue.java:122)
+    at java.base/java.lang.ref.ReferenceQueue.remove(ReferenceQueue.java:200)
+    at java.base/jdk.internal.ref.CleanerImpl.run(CleanerImpl.java:146)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
+    at java.base/jdk.internal.misc.InnocuousThread.run(InnocuousThread.java:148)
+
+#20 "example-cpu-worker" <java.lang.Thread@41629346> RUNNABLE cpuTime=1530293750 2026-11-29T10:32:23.975893247Z
+    at CaptureFileDumpCpu.lambda$main$0(CaptureFileDumpCpu.java:20)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
+
+#21 "VirtualThread-unblocker" <jdk.internal.misc.InnocuousThread@404b9385> RUNNABLE cpuTime=92297 2026-11-29T10:32:23.976026035Z
+    at java.base/java.lang.VirtualThread.takeVirtualThreadListToUnblock(Native Method)
+    at java.base/java.lang.VirtualThread.unblockVirtualThreads(VirtualThread.java:1417)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
+    at java.base/jdk.internal.misc.InnocuousThread.run(InnocuousThread.java:148)
+
+#22 "example-\"quoted\"-virtual" virtual <java.lang.VirtualThread@6d311334> WAITING cpuTime=-1 2026-11-29T10:32:23.976151822Z
+    at java.base/java.lang.VirtualThread.park(VirtualThread.java:765)
+    - parking to wait for <java.util.concurrent.CountDownLatch$Sync@682a0b20>
+    at java.base/java.lang.System$1.parkVirtualThread(System.java:2321)
+    at java.base/java.util.concurrent.locks.LockSupport.park(LockSupport.java:221)
+    at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.acquire(AbstractQueuedSynchronizer.java:790)
+    at java.base/java.util.concurrent.locks.AbstractQueuedSynchronizer.acquireSharedInterruptibly(AbstractQueuedSynchronizer.java:1140)
+    at java.base/java.util.concurrent.CountDownLatch.await(CountDownLatch.java:230)
+    at CaptureFileDumpCpu.lambda$main$1(CaptureFileDumpCpu.java:25)
+    at java.base/java.lang.VirtualThread.run(VirtualThread.java:470)
+
+#23 "ForkJoinPool-1-worker-1" <jdk.internal.misc.CarrierThread@7699a589> TIMED_WAITING cpuTime=474091 2026-11-29T10:32:23.976421194Z
+    at java.base/jdk.internal.misc.Unsafe.park(Native Method)
+    - parking to wait for <java.util.concurrent.ForkJoinPool@58372a00>
+    at java.base/java.util.concurrent.ForkJoinPool.awaitWork(ForkJoinPool.java:2109)
+    at java.base/java.util.concurrent.ForkJoinPool.deactivate(ForkJoinPool.java:2063)
+    at java.base/java.util.concurrent.ForkJoinPool.runWorker(ForkJoinPool.java:2027)
+    at java.base/java.util.concurrent.ForkJoinWorkerThread.run(ForkJoinWorkerThread.java:187)

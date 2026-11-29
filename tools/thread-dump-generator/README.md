@@ -131,5 +131,4 @@ builds and limits. These fixtures contain controlled threads, not production dat
 
 TDA's **Add to session** accepts separately collected files or pastes. Collect
 snapshots from the same JVM in chronological order; a single physical file is not
-required. Modern file dumps do not provide CPU or allocation counters, so use
-`Thread.print -e -l` when measuring those rates.
+required. Java 21–27 file dumps omit CPU and allocation counters. Use `Thread.print -e -l` when those fields are available. To repeat the JDK 28 EA platform-thread CPU measurement, follow the [file-dump capture recipe](../../docs/JVMSCOPE-EVOLVE-JDK28.md).

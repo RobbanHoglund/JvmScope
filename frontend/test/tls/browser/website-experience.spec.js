@@ -1,6 +1,8 @@
 import { test, expect } from './fixtures.js';
 import { blockingDump } from '../../tda/blocking-fixture.js';
 
+test.beforeEach(async ({}, info) => test.skip(!info.project.metadata.pages, 'Pages website boundary only'));
+
 const bg = {light:'rgb(246, 248, 251)',dark:'rgb(14, 17, 22)'};
 async function palette(page, theme) {
     await expect(page.locator('html')).toHaveAttribute('data-site-theme',theme);

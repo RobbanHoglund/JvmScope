@@ -56,20 +56,63 @@ export function parseGcLog(input) {
     const lines=input.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').split('\n');
     const events=[], signals=[], warnings=[], sessions=[];
     let session, lastTime=null, legacyBlock=null, format='unknown', gcLike=0;
+    let collectorFromMode = false;
     const pending = new Map();
-    const newSession=()=>{session={id:sessions.length,collector:'Unknown',clock:'unknown',version:null};sessions.push(session);lastTime=null;pending.clear();};
+    function newSession() {
+        session = {
+            id: sessions.length, collector: 'Unknown', clock: 'unknown', version: null,
+            runtimeVersion: null, runtimeVersionLine: null, shenandoahMode: null, shenandoahModeLine: null,
+        };
+        sessions.push(session);
+        collectorFromMode = false;
+        lastTime = null;
+        pending.clear();
+    }
     newSession();
     const note=text=>{if(!warnings.includes(text)) warnings.push(text);};
-    function emit(text, prefix, line, endLine=line, legacy=false, recordId=null) {
-        const trimmed=text.replace(/\[Times:[^\]]*\]/g,'').trim();
-        let duration=trimmed.match(durationPattern);
-        const kind=typeOf(trimmed,legacy);
-        const clock=clockOf(prefix,legacy);
+    function hasSegmentActivity() {
+        return events.at(-1)?.session === session.id
+            || signals.at(-1)?.session === session.id || pending.size > 0;
+    }
+    function startSegment(repeatedHeader) {
+        if (repeatedHeader || hasSegmentActivity()) {
+            if (events.at(-1)?.session !== session.id) {
+                note('A JVM segment contained no completed phases. Its startup metadata and signals are excluded from other segments.');
+            }
+            newSession();
+            note('Multiple JVM segments found. Select a segment to avoid combining unrelated timelines.');
+        }
+    }
+    function recordVersion(runtimeVersion, line) {
+        session.version = runtimeVersion.startsWith('1.8.') ? 8 : parseInt(runtimeVersion, 10);
+        session.runtimeVersion = runtimeVersion;
+        session.runtimeVersionLine = line;
+    }
+    function observeClock(clock) {
         if (numeric(clock.time) && numeric(lastTime) && clock.time < lastTime-1000) {
             newSession();note('A clock reset was found. JVM segments are shown separately; no cross-restart rates are calculated.');
         }
         if (numeric(clock.time)) {lastTime=Math.max(lastTime??0,clock.time);session.clock=clock.clock;}
-        session.collector=family(text)||session.collector;
+        return clock;
+    }
+    function emit(text, clock, line, endLine=line, legacy=false, recordId=null) {
+        const trimmed=text.replace(/\[Times:[^\]]*\]/g,'').trim();
+        let duration=trimmed.match(durationPattern);
+        const kind=typeOf(trimmed,legacy);
+        if ((session.collector === 'Unknown' || collectorFromMode) && (legacy || recordId !== null)) {
+            const observedFamily = family(text);
+            if (observedFamily) {
+                if (collectorFromMode && observedFamily !== 'Shenandoah') {
+                    // The mode alone is weaker collector evidence than an
+                    // incompatible collector-specific GC record.
+                    session.shenandoahMode = null;
+                    session.shenandoahModeLine = null;
+                    note('Initialization mode conflicts with collector-specific GC evidence. Shenandoah mode is unavailable for this segment.');
+                }
+                session.collector = observedFamily;
+                collectorFromMode = false;
+            }
+        }
         const idMatch=text.match(/^GC\((\d+)\)\s*/);
         const label=trimmed.replace(/^GC\(\d+\)\s*/,'');
         if (!kind) return;
@@ -95,7 +138,7 @@ export function parseGcLog(input) {
         if(depth>0) {note('An incomplete or interleaved legacy GC record could not be assigned a reliable duration. Inspect the original log.');legacyBlock=null;return;}
         const duration=[...clean.matchAll(/(?:,\s*|:\s*[\d.,]+\/)([\d.,]+)\s+(secs?)\]/g)].at(-1);
         const body=duration?clean+' '+duration[1]+' '+duration[2]:clean;
-        emit(body,prefix,line,endLine,true);legacyBlock=null;
+        emit(body,observeClock(clockOf(prefix,true)),line,endLine,true);legacyBlock=null;
     }
     for(let i=0;i<lines.length;i++) {
         const raw=lines[i], line=i+1;
@@ -103,13 +146,6 @@ export function parseGcLog(input) {
         // they are not part of the preceding completed collection.
         if (/^Heap\s*$/.test(raw)) { flushLegacy(); continue; }
         if(events.length>=MAX_GC_EVENTS) {note('Event limit reached (200,000). Analysis is partial; split the log to inspect the remainder.');break;}
-        const version=raw.match(/Version:\s*(\d+)[.+_-]/)||raw.match(/\(1\.(8)\.\d+_/);
-        if(version) session.version=Number(version[1]);
-        if(/\bUsing (?:G1|Serial|Parallel|Shenandoah|The Z Garbage Collector|ZGC|Concurrent Mark Sweep)\b/.test(raw)) {
-            flushLegacy();
-            if(events.some(e=>e.session===session.id)) {newSession();note('Multiple JVM segments found. Select a segment to avoid combining unrelated timelines.');}
-            session.collector=family(raw)||'Unknown';
-        }
         const unified=raw.match(/^((?:\[[^\]]+\]\s*)+)(?:GC\((\d+)\)\s*)?(.*)$/);
         const looksUnified=unified && /\[\s*gc(?:,|\s*\])/.test(unified[1]);
         const legacy=raw.match(/^(.*?)\[(GC pause|Full GC|GC(?:\s|\[)|CMS-(?:initial-mark|concurrent-)|GC concurrent-)(.*)$/);
@@ -118,12 +154,55 @@ export function parseGcLog(input) {
             const [,prefix,gcId,body]=unified;
             if(gcId!==undefined) gcLike++;
             if(/\[\s*gc,stats\s*\]/.test(prefix)) continue;
+            const isInit = gcId === undefined && /\[\s*gc,init\s*\]/.test(prefix);
+            const version = isInit && body.match(/^Version:\s*(\d[0-9A-Za-z.+_-]*)(?=\s|$)/);
+            const collectorStart = gcId === undefined && /^Using (?:G1|Serial|Parallel|Shenandoah|The Z Garbage Collector|ZGC|Concurrent Mark Sweep)\b/.test(body);
+            const mode = isInit && body.match(/^Mode:\s*(?:Snapshot-At-The-Beginning \(SATB\)|(satb|generational|passive))\s*$/i);
+            // Both header orders occur. A second header of the same kind is a
+            // new start even when the earlier JVM recorded no completed phases.
+            // A recognized mode is also startup evidence: a later Version
+            // header cannot inherit an earlier init-only segment's mode.
+            if (version) startSegment(session.runtimeVersion !== null || session.shenandoahMode !== null);
+            if (collectorStart) startSegment(session.collector !== 'Unknown');
+            // An initialization Mode is immutable for a JVM run. Treat a
+            // repeated mode or a mode after recorded activity as a startup
+            // boundary even when the next cropped log has neither a banner
+            // nor a version and the uptime reset is smaller than 1 second.
+            // A conflicting mode during another collector's initialization
+            // is still ignored, not promoted to a Shenandoah segment.
+            // A byte-identical adjacent initialization line may have been
+            // duplicated by log collection. Retain the original source line
+            // and build; only deduplicate before any activity in this segment.
+            if (mode && session.shenandoahModeLine !== null && !hasSegmentActivity() && raw === lines[i - 1]) continue;
+            if (mode && (session.collector === 'Shenandoah' || session.collector === 'Unknown' || hasSegmentActivity())) {
+                startSegment(session.shenandoahMode !== null);
+            }
+            const clock = observeClock(clockOf(prefix));
+            if (version) recordVersion(version[1], line);
+            if (collectorStart) session.collector = family(body) || 'Unknown';
+            if (mode && (session.collector === 'Shenandoah' || session.collector === 'Unknown')) {
+                // HotSpot's Shenandoah initialization emits these exact modes.
+                // A cropped log may omit Using Shenandoah but retain Mode.
+                if (session.collector === 'Unknown') {
+                    session.collector = 'Shenandoah';
+                    collectorFromMode = true;
+                }
+                session.shenandoahMode = mode[1]?.toLowerCase() || 'satb';
+                session.shenandoahModeLine = line;
+            }
             // Start records have no duration and must never count as another pause.
             if(/\[\s*gc,start\s*\]/.test(prefix) && typeOf(body,false)) {
-                pending.set(`${session.id}:${gcId}:${body.trim()}`,{line,time:clockOf(prefix).time});
+                pending.set(`${session.id}:${gcId}:${body.trim()}`,{line,time:clock.time});
             }
             // The GC id is stored separately so classification sees the event name.
-            emit(body,prefix,line,line,false,gcId===undefined?null:Number(gcId));
+            emit(body,clock,line,line,false,gcId===undefined?null:Number(gcId));
+        } else if (/\bVM\b/.test(raw) && /\(1\.8\./.test(raw)) {
+            const runtime = raw.match(/\((1\.8\.\d+_[\w.+-]+)\)/);
+            if (runtime) {
+                flushLegacy();
+                startSegment(session.runtimeVersion !== null);
+                recordVersion(runtime[1], line);
+            }
         } else if(legacy && !/^\s*\[/.test(raw)) {
             if(legacyBlock && /concurrent-/.test(legacy[2]+legacy[3]) && [...legacyBlock.text].reduce((n,c)=>n+(c==='['?1:c===']'?-1:0),1)>0) {
                 legacyBlock.text+='\n'+raw;legacyBlock.endLine=line;continue;

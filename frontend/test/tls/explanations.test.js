@@ -247,10 +247,11 @@ test('every failure reason produced by the comprehensive sample has an explanati
     }
 });
 
-test('every authored explanation is exercised by the comprehensive sample or focused OCSP case', () => {
+test('every authored explanation is exercised by the comprehensive sample or a focused diagnostic', () => {
     const reached = new Set();
 
-    for (const reason of [...sampleFailureReasons(), 'Received fatal alert: bad_certificate_status_response']) {
+    for (const reason of [...sampleFailureReasons(), 'Received fatal alert: bad_certificate_status_response',
+        'Fatal (UNEXPECTED_MESSAGE): No X.509 credentials negotiated for DH ServerKeyExchange: missing Certificate']) {
         const result = explainIssueText(reason);
         if (result) reached.add(result.key);
     }

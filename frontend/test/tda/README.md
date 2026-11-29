@@ -66,9 +66,12 @@ Fixtures are deliberately small and contain no production data. Top-level fixtur
 | `runtime/jdk25-*` | Amazon Corretto 25.0.3+9, Windows x64 | Thread.print, file text/JSON with states and monitors |
 | `runtime/jdk26-*` | OpenJDK 26.0.2.1+1-7, Windows x64 | Classic/text/JSON, including reported parking owners |
 | `runtime/jdk27-*` | OpenJDK 27+35-2325 GA, Windows x64 | Classic/text, default JSON v2, compatibility JSON v1 and numeric carrier IDs |
+| `runtime/jdk28-dump-to-file*.json` | Eclipse Temurin 28-beta+26-ea, Linux x64 | JSON v2 and compatibility v1, per-thread CPU counters, omitted virtual-thread CPU and thread object identities |
 | `truncated-final-snapshot.txt`, `partial-thread-snapshot.txt` | Synthetic | Empty/partly excluded snapshots, reliable arrival/departure suppression |
 
-`integration/sample-files.test.js` replays all 21 runtime samples through parsing, identities, metrics, lock analysis, change analysis, dependency graph and raw-source mapping. It also checks carrier filtering, virtual thread details and unknown lock counts. `format-regressions.test.js` covers duplicate names, large IDs, escaped JSON names, reordered/minified JSON, malformed records, eliminated monitors, missing values and genuine zero values. `carrier-regressions.test.js` covers mounted/unmounted threads, duplicate/missing/invalid carrier references and multiple observations on the same carrier. These are ordinary Node tests and need no installed JVM in CI.
+`integration/sample-files.test.js` replays the runtime samples and checks parsing, thread identity and CPU measurements. Its lock, graph and raw-source tests also exercise carrier filtering, virtual thread details and unknown lock counts. `format-regressions.test.js` covers duplicate names, large IDs, escaped JSON names, reordered/minified JSON, malformed records, eliminated monitors, missing values and genuine zero values. `carrier-regressions.test.js` covers mounted/unmounted threads, duplicate/missing/invalid carrier references and multiple observations on the same carrier. These are ordinary Node tests and need no installed JVM in CI.
+
+The JDK 28 EA JSON files and the paired text snapshots in `testdata/thread-dumps/jdk28-file-cpu-sequence.txt` come from `tools/thread-dump-generator/CaptureFileDumpCpu.java`. The generator calls `HotSpotDiagnosticMXBean.dumpThreads` in its own JVM. The two JSON variants come from separate JVM runs. The two text snapshots come from the same JVM.
 
 ### Recreating controlled runtime samples
 

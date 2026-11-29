@@ -284,6 +284,7 @@ function fmtAllocationRate(bytesPerSecond) {
 }
 
 function cpuRateBasisLabel(basis) {
+    if (basis === 'thread-observation') return 'Thread observation timestamps';
     if (basis === 'snapshot-time') return 'Snapshot timestamps';
     if (basis === 'thread-elapsed') return 'Thread elapsed counters';
     return 'Unavailable';
@@ -2394,7 +2395,9 @@ function updateCpuTimelineEmphasis(previewKey = '') {
     if (selected) {
         const current = selected.points.find(point => point.dumpIndex === selectedDumpIndex);
         const point = current || selected.points.reduce((peak, item) => item.ratePercent > peak.ratePercent ? item : peak);
-        selection.textContent = `${selected.name} · ${current ? 'Selected' : 'Peak'} interval D${point.dumpIndex}→D${point.dumpIndex + 1}: ${point.ratePercent.toFixed(1)}% over ${(point.intervalMs / 1000).toFixed(2)} s · ${compactSnapshotTime(parsedDumps[point.dumpIndex - 1]?.timestamp)} → ${compactSnapshotTime(parsedDumps[point.dumpIndex]?.timestamp)} · Rate basis: ${cpuRateBasisLabel(point.rateBasis)}`;
+        const fromTime = point.fromObservationTime ?? compactSnapshotTime(parsedDumps[point.dumpIndex - 1]?.timestamp);
+        const toTime = point.toObservationTime ?? compactSnapshotTime(parsedDumps[point.dumpIndex]?.timestamp);
+        selection.textContent = `${selected.name} · ${current ? 'Selected' : 'Peak'} interval D${point.dumpIndex}→D${point.dumpIndex + 1}: ${point.ratePercent.toFixed(1)}% over ${(point.intervalMs / 1000).toFixed(2)} s · ${fromTime} → ${toTime} · Rate basis: ${cpuRateBasisLabel(point.rateBasis)}`;
     } else selection.textContent = 'Select a thread to inspect its measured intervals.';
     document.getElementById('cpuTimelineClear').disabled = !cpuTimelineState.selectedSeriesKey;
 }

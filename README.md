@@ -44,7 +44,7 @@ or HTML export. Findings retain their original evidence when inputs change;
 reload removes them. Table filters are recorded context, not exclusions from
 blocking evidence. [Implementation and verification](docs/JVMSCOPE-HO-001.md).
 
-Both tools include searchable Help and a **Browse examples** library: 15 thread
+Both tools include searchable Help and a **Browse examples** library: 19 thread
 examples and 20 TLS examples. Try the four-snapshot CPU-hot program, virtual
 workers, a monitor deadlock, or TLS trust and client-authentication failures
 without supplying a private capture. [Example guide and provenance](docs/EXAMPLES.md).
@@ -176,10 +176,14 @@ Completing missing release coverage is tracked in the [roadmap](docs/TODO.md).
 
 </details>
 
-Missing measurements remain unavailable, rather than becoming zero. Modern
-file dumps do not provide CPU/allocation counters; measured CPU timelines need
-comparable adjacent classic snapshots. Per-thread file-dump lock observations
-are not an atomic, JVM-confirmed deadlock snapshot. Legacy JSSE traces have
+The JDK 28 EA file-dump parser has additional coverage from Temurin
+`28-beta+26-ea` on Linux x64. Its plain text and JSON v1/v2 include a thread
+object identity and can report cumulative platform-thread CPU time. Two
+comparable observations can measure CPU use over an interval. The Java 21–27
+file-dump captures lack that counter. Allocation rates require a source that
+reports allocated bytes. File dumps sample locks one thread at a time.
+
+[Exact examples, acceptance results and reproduction steps](docs/JVMSCOPE-EVOLVE-JDK28.md). Legacy JSSE traces have
 weaker correlation than modern thread-tagged records. Keep unrelated JVMs and
 TLS endpoints in separate sessions/captures.
 

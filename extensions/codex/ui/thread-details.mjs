@@ -8,7 +8,8 @@ import { runtimeInfoView } from './runtime-info.mjs';
 const words = {
     en: { title: 'Selected threads', language: 'Report language', snapshot: 'Snapshot', selected: 'selected threads', selectedSingle: 'selected thread',
         overview: 'All threads', compare: 'Compare snapshots', allocation: 'Allocation', state: 'State', unknown: 'Unavailable',
-        interval: 'Rates over snapshot interval', noInterval: 'No comparable baseline; CPU and allocation rates are unavailable.',
+        interval: 'Rates between snapshots', observedInterval: 'Interval between thread observations', cpuTime: 'Cumulative CPU time',
+        noInterval: 'No comparable baseline; CPU and allocation rates are unavailable.',
         noCounters: 'CPU and allocation rates are unavailable for this thread; review measurement coverage below.',
         noSelectionCounters: 'CPU and allocation rates are unavailable for this selection; review measurement coverage below.',
         evidenceOnly: 'Stack evidence',
@@ -21,7 +22,8 @@ const words = {
         host: 'Source links and the host editor are independent. Timings exclude model reasoning and host rendering.' },
     sv: { title: 'Valda trådar', language: 'Rapportspråk', snapshot: 'Snapshot', selected: 'valda trådar', selectedSingle: 'vald tråd',
         overview: 'Alla trådar', compare: 'Jämför snapshots', allocation: 'Allokering', state: 'Tillstånd', unknown: 'Ej tillgängligt',
-        interval: 'Mätvärden över snapshotintervallet', noInterval: 'Jämförbar startpunkt saknas; CPU- och allokeringstakt kan inte beräknas.',
+        interval: 'Mätvärden mellan snapshots', observedInterval: 'Tid mellan trådens observationer', cpuTime: 'Ackumulerad CPU-tid',
+        noInterval: 'Jämförbar startpunkt saknas; CPU- och allokeringstakt kan inte beräknas.',
         noCounters: 'CPU- och allokeringstakt saknas för denna tråd; se mätunderlaget nedan.',
         noSelectionCounters: 'CPU- och allokeringstakt saknas för urvalet; se mätunderlaget nedan.',
         evidenceOnly: 'Stackunderlag',
@@ -71,12 +73,19 @@ export function threadDetailsView({ data, locale, version, conclusion, canRead, 
         const card = el('article', 'thread-focus-card'); card.dataset.sourceKey = thread.sourceKey;
         cards.set(thread.sourceKey, card); card.hidden = thread.sourceKey !== state.selectedKey;
         const head = el('div', 'focus-card-head'); head.append(el('h2', '', thread.name), el('span', 'thread-state', thread.state || t('unknown'))); card.append(head);
+        if (Object.hasOwn(thread.context, 'cpuTimeNs')) {
+            const value = thread.context.cpuTimeNs == null ? t('unknown') : `${thread.context.cpuTimeNs} ns`;
+            card.append(el('p', 'thread-cumulative-cpu', `${t('cpuTime')}: ${value}`));
+        }
         if (hasRate(thread)) {
             const metrics = el('div', 'thread-rates');
             for (const [key, label] of [['cpu', 'CPU'], ['allocation', t('allocation')]]) {
                 const m = el('div'); m.append(el('span', 'muted', label), el('strong', '', formatRate(thread, key, locale))); metrics.append(m);
             }
-            card.append(metrics, el('p', 'muted thread-interval', thread.baseline ? `${t('interval')}: ${thread.baseline.snapshotNumber} → ${data.snapshotNumber}` : t('noInterval')),
+            const interval = thread.cpu.basis === 'thread-observation'
+                ? `${t('observedInterval')}: ${thread.cpu.intervalMs} ms`
+                : thread.baseline ? `${t('interval')}: ${thread.baseline.snapshotNumber} → ${data.snapshotNumber}` : t('noInterval');
+            card.append(metrics, el('p', 'muted thread-interval', interval),
                 el('p', 'muted focus-scope', t('scope')));
         } else if (!sharedRatesNote) {
             card.append(el('p', 'muted thread-metrics-note', t(thread.baseline ? 'noCounters' : 'noInterval')));

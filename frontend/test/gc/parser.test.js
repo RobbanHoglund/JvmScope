@@ -61,9 +61,109 @@ test('legacy G1 multiline heap and decimal-comma durations are preserved',()=>{
     const p=parse('0.500: [GC pause (G1 Evacuation Pause) (young), 0,012 secs]', '   [Parallel Time: 4.0 ms, GC Workers: 2]', '   [Eden: 20.0M(20.0M)->0.0B(18.0M) Survivors: 1.0M->2.0M Heap: 25.0M(32.0M)->6.0M(32.0M)]',' [Times: user=0.03 sys=0.00, real=0.01 secs]');
     assert.equal(p.events[0].durationMs,12);assert.equal(p.events[0].heap.after,6*1048576);assert.equal(p.events[0].endLine,4);
 });
+const shenandoahFixtures = new URL('./fixtures/jdk28-shenandoah/', import.meta.url);
+
+test('Shenandoah modes and runtime builds come from exact lines in real HotSpot logs', () => {
+    const provenance = JSON.parse(readFileSync(new URL('provenance.json', shenandoahFixtures)));
+    for (const entry of provenance.cases) {
+        const bytes = readFileSync(new URL(entry.file, shenandoahFixtures));
+        assert.equal(createHash('sha256').update(bytes).digest('hex'), entry.sha256);
+        const text = bytes.toString();
+        const lines = text.trimEnd().split('\n');
+        const parsed = parseGcLog(text);
+        const [session] = parsed.sessions;
+        assert.equal(lines.length, entry.lines);
+        assert.equal(parsed.sessions.length, 1);
+        assert.equal(session.collector, 'Shenandoah');
+        assert.equal(session.version, 28);
+        assert.equal(session.runtimeVersion, '28-beta+26-ea');
+        assert.match(lines[session.runtimeVersionLine - 1], /Version: 28-beta\+26-ea/);
+        assert.equal(session.shenandoahMode, entry.mode);
+        assert.ok(lines[session.shenandoahModeLine - 1].endsWith('Mode: ' + entry.mode));
+        assert.ok(parsed.events.some(event => event.kind === 'concurrent'));
+        assert.ok(analyzeGc(parsed).stats.pauses > 0);
+    }
+    const legacy = readFileSync(new URL('java17-shenandoah.log', fixtureDir), 'utf8');
+    const [older] = parseGcLog(legacy).sessions;
+    assert.equal(older.runtimeVersion, '17.0.20.1+1-LTS');
+    assert.equal(older.runtimeVersionLine, 6);
+    assert.equal(older.shenandoahMode, 'satb');
+    assert.equal(older.shenandoahModeLine, 16);
+});
+
+test('Shenandoah mode is unknown without a recorded initialization mode', () => {
+    const parsed = parse(line(.001, 'Using Shenandoah'), line(.002, 'Version: 28-beta+26-ea (release)', 'gc,init'),
+        line(.003, 'Mode: generational', 'gc,stats'), line(.004, 'GC(0) Pause Init Mark (Young) 0.01ms'));
+    const [session] = parsed.sessions;
+    assert.equal(session.runtimeVersion, '28-beta+26-ea');
+    assert.equal(session.shenandoahMode, null);
+    assert.equal(session.shenandoahModeLine, null);
+});
+
+test('segment boundaries isolate builds and modes when an initialization header precedes the collector banner', () => {
+    const satb = readFileSync(new URL('satb.txt', shenandoahFixtures), 'utf8').trimEnd();
+    const second = [line(.01, 'Version: 27+35 (release)', 'gc,init'), line(.02, 'Using The Z Garbage Collector'),
+        line(.025, 'Mode: generational', 'gc,init'), pause(.1, 2)];
+    const partial = [line(.01, 'Using Shenandoah'), pause(.2, 1)];
+    const p = parse(satb, ...second, ...partial);
+    assert.deepEqual(p.sessions.map(s => [s.collector, s.runtimeVersion, s.shenandoahMode]), [
+        ['Shenandoah', '28-beta+26-ea', 'satb'], ['ZGC', '27+35', null], ['Shenandoah', null, null],
+    ]);
+    const [first, next, last] = p.sessions;
+    assert.equal(next.runtimeVersionLine, satb.split('\n').length + 1);
+    assert.equal(next.shenandoahModeLine, null);
+    assert.equal(last.runtimeVersionLine, null);
+    assert.equal(last.shenandoahModeLine, null);
+    assert.ok(first.shenandoahModeLine < next.runtimeVersionLine);
+});
+
+test('a repeated collector banner isolates an init-only JVM from the next JVM', () => {
+    const p = parse(line(.001, 'Using Shenandoah'), line(.002, 'Version: 28-beta+26-ea (release)', 'gc,init'),
+        line(.003, 'Mode: generational', 'gc,init'), line(.004, 'Using Shenandoah'), pause(.010));
+    assert.equal(p.sessions.length, 1);
+    const [session] = p.sessions;
+    assert.equal(session.collector, 'Shenandoah');
+    assert.equal(session.runtimeVersion, null);
+    assert.equal(session.runtimeVersionLine, null);
+    assert.equal(session.shenandoahMode, null);
+    assert.equal(session.shenandoahModeLine, null);
+    assert.ok(p.warnings.some(w => w.includes('no completed phases')));
+});
+
+test('a repeated version header starts a new segment before its collector banner', () => {
+    const p = parse(line(.001, 'Version: 28-beta+26-ea (release)', 'gc,init'), line(.002, 'Using Shenandoah'),
+        line(.003, 'Mode: generational', 'gc,init'), line(.001, 'Version: 27+35 (release)', 'gc,init'),
+        line(.002, 'Using The Z Garbage Collector'), pause(.010));
+    assert.equal(p.sessions.length, 1);
+    const [session] = p.sessions;
+    assert.equal(session.collector, 'ZGC');
+    assert.equal(session.runtimeVersion, '27+35');
+    assert.equal(session.runtimeVersionLine, 4);
+    assert.equal(session.shenandoahMode, null);
+});
+
+test('a startup following an incomplete phase and pressure signal isolates both from the next JVM', () => {
+    const p = parse(line(.001, 'GC(0) Pause Young (Normal)', 'gc,start'),
+        line(.002, 'OutOfMemoryError: Java heap space'), line(.003, 'Using G1'), pause(.010));
+    const event = p.events[0];
+    assert.equal(event.line, 4);
+    assert.notEqual(event.session, p.signals[0].session);
+    assert.deepEqual(analyzeGc(p).findings, []);
+});
+
+test('a clock reset on a version record retains that version in the new JVM', () => {
+    const p = parse(line(40, 'Startup ranges for a previous JVM'), line(.001, 'Version: 27+35 (release)', 'gc,init'),
+        line(.002, 'Using The Z Garbage Collector'), pause(.010));
+    assert.equal(p.sessions.length, 1);
+    assert.equal(p.sessions[0].runtimeVersion, '27+35');
+    assert.equal(p.sessions[0].runtimeVersionLine, 2);
+});
+
 test('HotSpot VM 25 in a Java 8 banner is not Java 25',()=>{
     const p=parse('OpenJDK 64-Bit Server VM (25.504-b01) for linux JRE (Zulu) (1.8.0_504-b01)','0.100: [GC (Allocation Failure) [PSYoungGen: 10K->2K(20K)] 10K->2K(40K), 0.001 secs]');
     assert.equal(p.sessions[0].version,8);
+    assert.equal(p.sessions[0].runtimeVersion, '1.8.0_504-b01');
+    assert.equal(p.sessions[0].runtimeVersionLine, 1);
 });
 test('separate JVM starts retain independent identities and metrics',()=>{
     const p=parse(line(.001,'Using G1'),pause(50,100),line(.001,'Using Serial'),pause(1,2));
@@ -116,4 +216,115 @@ for(const report of reports)for(const c of report.cases.filter(c=>c.status==='ca
         const collections=[...c.oracle.matchAll(/collector=G1 (Young|Old) Generation\|count=(\d+)/g)];
         assert.equal(a.stats.pauses,collections.reduce((sum,m)=>sum+Number(m[2]),0),'G1 pause count matches young plus old generation beans, excluding concurrent cycles');
     }
+});
+
+test('cropped Shenandoah captures recover exact mode evidence without a banner or extra GC events', () => {
+    for (const [filename, expected] of [['default.txt', 'generational'], ['generational.txt', 'generational'], ['satb.txt', 'satb']]) {
+        const full = readFileSync(new URL(filename, shenandoahFixtures), 'utf8');
+        const lines = full.split(/\r?\n/);
+        const afterBanner = lines.slice(lines.findIndex(l => /Using Shenandoah/.test(l)) + 1);
+        const cropped = afterBanner.join('\n');
+        const p = parseGcLog(cropped);
+        const [s] = p.sessions;
+        assert.equal(s.collector, 'Shenandoah');
+        assert.equal(s.runtimeVersion, '28-beta+26-ea');
+        assert.equal(s.shenandoahMode, expected);
+        assert.equal(s.shenandoahModeLine, afterBanner.findIndex(l => /Mode: /.test(l)) + 1);
+        assert.equal(p.events.length, parseGcLog(full).events.length);
+        assert.equal(analyzeGc(p, {session:s.id}).stats.pauses, analyzeGc(parseGcLog(full)).stats.pauses);
+        const [missing] = parseGcLog(afterBanner.filter(l => !/Mode: /.test(l)).join('\n')).sessions;
+        assert.equal(missing.shenandoahMode, null);
+        assert.equal(missing.shenandoahModeLine, null);
+    }
+});
+
+test('mode-only startup metadata cannot leak into another startup; other collector evidence overrides mode inference', () => {
+    const initialMode = line(.003, 'Mode: generational', 'gc,init');
+    const laterPause = line(.010, 'GC(0) Pause Init Mark 0.008ms');
+    for (const next of [
+        [line(.004, 'Using Shenandoah'), laterPause],
+        [line(.004, 'Version: 28-beta+27-ea (release)', 'gc,init'), laterPause],
+    ]) {
+        const p = parse(initialMode, ...next);
+        assert.equal(p.sessions.length, 1);
+        assert.equal(p.sessions[0].id, 1);
+        assert.equal(p.sessions[0].shenandoahMode, null);
+        assert.equal(p.sessions[0].shenandoahModeLine, null);
+        assert.equal(p.events.length, 1);
+    }
+    const [g1] = parse(initialMode, line(.010, 'GC(0) Pause Young (Normal) (G1 Evacuation Pause) 20M->4M(32M) 1ms')).sessions;
+    assert.equal(g1.collector, 'G1');
+    assert.equal(g1.shenandoahMode, null);
+    assert.equal(g1.shenandoahModeLine, null);
+    const [zgc] = parse(line(.001, 'Using The Z Garbage Collector'), initialMode, laterPause).sessions;
+    assert.equal(zgc.collector, 'ZGC');
+    assert.equal(zgc.shenandoahMode, null);
+});
+
+test('concatenated cropped Shenandoah initialization records split modes and physical GC source lines', () => {
+    const crop = filename => {
+        const lines = readFileSync(new URL(filename, shenandoahFixtures), 'utf8').trimEnd().split(/\r?\n/);
+        return lines.slice(lines.findIndex(l => /\bMode: /.test(l)));
+    };
+    const generational = crop('default.txt'), satb = crop('satb.txt');
+    const raw = [...generational, ...satb].join('\n');
+    const p = parseGcLog(raw);
+    assert.deepEqual(p.sessions.map(s => [s.collector, s.shenandoahMode, s.shenandoahModeLine]), [
+        ['Shenandoah', 'generational', 1], ['Shenandoah', 'satb', 10],
+    ]);
+    assert.deepEqual(p.sessions.map(s => analyzeGc(p, {session:s.id}).events.length), [4, 4]);
+    assert.deepEqual(p.sessions.map(s => analyzeGc(p, {session:s.id}).stats.pauses), [3, 3]);
+    assert.ok(p.events.filter(e => e.session === p.sessions[0].id).every(e => e.endLine < 10));
+    assert.ok(p.events.filter(e => e.session === p.sessions[1].id).every(e => e.line > 10));
+    assert.equal(p.events.length, 8);
+    assert.ok(p.warnings.some(w => w.includes('Multiple JVM segments')));
+    // Even identical modes denote separate initialization records.
+    const repeated = parseGcLog([...generational, ...generational].join('\n'));
+    assert.deepEqual(repeated.sessions.map(s => [s.shenandoahMode, s.shenandoahModeLine]), [['generational', 1], ['generational', 10]]);
+    assert.deepEqual(repeated.sessions.map(s => analyzeGc(repeated, {session:s.id}).stats.pauses), [3, 3]);
+});
+
+test('a mode header also separates init-only and previously active segments without carrying metadata forward', () => {
+    const mode = value => line(.005, 'Mode: ' + value, 'gc,init');
+    const gcPause = line(.010, 'GC(0) Pause Init Mark 0.008ms');
+    const p = parse(line(.004, 'Version: 28-beta+26-ea (release)', 'gc,init'), mode('generational'), mode('satb'), gcPause);
+    assert.equal(p.sessions.length, 1);
+    assert.equal(p.sessions[0].id, 1);
+    assert.equal(p.sessions[0].runtimeVersion, null);
+    assert.equal(p.sessions[0].shenandoahMode, 'satb');
+    assert.equal(p.sessions[0].shenandoahModeLine, 3);
+    const q = parse(gcPause, mode('generational'), gcPause);
+    assert.deepEqual(q.sessions.map(s => s.shenandoahMode), [null, 'generational']);
+    assert.deepEqual(q.sessions.map(s => analyzeGc(q, {session:s.id}).stats.pauses), [1, 1]);
+    const z = parse(line(.001, 'Using The Z Garbage Collector'), mode('generational'), gcPause);
+    assert.equal(z.sessions.length, 1);
+    assert.equal(z.sessions[0].collector, 'ZGC');
+    assert.equal(z.sessions[0].shenandoahMode, null);
+});
+
+test('exact adjacent duplicate Shenandoah mode records retain the original initialization and physical source lines', () => {
+    const raw = readFileSync(new URL('default.txt', shenandoahFixtures), 'utf8');
+    const lines = raw.split(/\r?\n/);
+    assert.match(lines[22], /Mode: generational$/);
+    for (const duplicates of [1, 2]) {
+        const input = lines.slice();
+        input.splice(23, 0, ...Array(duplicates).fill(lines[22]));
+        const p = parseGcLog(input.join('\n'));
+        assert.equal(p.sessions.length, 1);
+        const [session] = p.sessions;
+        assert.equal(session.id, 0);
+        assert.equal(session.runtimeVersion, '28-beta+26-ea');
+        assert.equal(session.runtimeVersionLine, 7);
+        assert.equal(session.shenandoahMode, 'generational');
+        assert.equal(session.shenandoahModeLine, 23);
+        assert.equal(p.events.length, 4);
+        assert.equal(analyzeGc(p, {session:session.id}).stats.pauses, 3);
+        assert.ok(!p.warnings.some(w => /Multiple JVM segments|no completed phases/.test(w)));
+        assert.ok(p.events.every(e => e.line >= 28 + duplicates && e.endLine <= input.length));
+    }
+    // Identical records after actual activity still mark a new startup.
+    const cropped = raw.trimEnd().split(/\r?\n/).slice(22).join('\n');
+    const repeated = parseGcLog(cropped + '\n' + cropped);
+    assert.deepEqual(repeated.sessions.map(s => [s.shenandoahMode, s.shenandoahModeLine]), [['generational',1],['generational',10]]);
+    assert.deepEqual(repeated.sessions.map(s => analyzeGc(repeated, {session:s.id}).stats.pauses), [3,3]);
 });

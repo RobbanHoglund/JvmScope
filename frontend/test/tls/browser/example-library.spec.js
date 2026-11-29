@@ -26,6 +26,24 @@ test('TDA real CPU example links four snapshots, measured hot activity and the o
     await expect(history).toContainText('Observed 3/4');
 });
 
+test('JDK 28 EA file example shows measured CPU and missing virtual CPU side by side', async ({ page, appUrl }) => {
+    await page.goto(appUrl + '/jvmscope/tda.html');
+    await page.locator('#chooseExampleBtn').click();
+    await page.locator('[data-example-id="tda-java28-file-cpu"]').click();
+    await expect(page.locator('#dumpSelect option')).toHaveCount(2);
+    await page.locator('#dumpSelect').selectOption('1');
+    const cpuFact = label => page.locator('.thread-details-fact').filter({ hasText: label });
+    await page.locator('#searchInput').fill('example-cpu-worker');
+    await page.locator('#threadTableBody').getByText('example-cpu-worker', { exact: true }).click();
+    await expect(cpuFact('CPU total')).toContainText('1530293750 ns');
+    await expect(cpuFact('CPU rate')).toContainText('99.9%');
+    await page.keyboard.press('Escape');
+    await page.locator('#searchInput').fill('quoted');
+    await page.locator('#threadTableBody').getByText('example-"quoted"-virtual', { exact: true }).click();
+    await expect(cpuFact('CPU total')).toContainText('Unavailable');
+    await expect(cpuFact('CPU rate')).toContainText('—');
+});
+
 test('TDA real virtual workers retain their carrier and unavailable CPU facts', async ({ page, appUrl }) => {
     await page.goto(`${appUrl}/jvmscope/tda.html`);
     await page.locator('#chooseExampleBtn').click();
