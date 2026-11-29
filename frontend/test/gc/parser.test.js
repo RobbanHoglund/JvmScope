@@ -117,6 +117,48 @@ test('segment boundaries isolate builds and modes when an initialization header 
     assert.ok(first.shenandoahModeLine < next.runtimeVersionLine);
 });
 
+test('a repeated collector banner isolates an init-only JVM from the next JVM', () => {
+    const p = parse(line(.001, 'Using Shenandoah'), line(.002, 'Version: 28-beta+26-ea (release)', 'gc,init'),
+        line(.003, 'Mode: generational', 'gc,init'), line(.004, 'Using Shenandoah'), pause(.010));
+    assert.equal(p.sessions.length, 1);
+    const [session] = p.sessions;
+    assert.equal(session.collector, 'Shenandoah');
+    assert.equal(session.runtimeVersion, null);
+    assert.equal(session.runtimeVersionLine, null);
+    assert.equal(session.shenandoahMode, null);
+    assert.equal(session.shenandoahModeLine, null);
+    assert.ok(p.warnings.some(w => w.includes('no completed phases')));
+});
+
+test('a repeated version header starts a new segment before its collector banner', () => {
+    const p = parse(line(.001, 'Version: 28-beta+26-ea (release)', 'gc,init'), line(.002, 'Using Shenandoah'),
+        line(.003, 'Mode: generational', 'gc,init'), line(.001, 'Version: 27+35 (release)', 'gc,init'),
+        line(.002, 'Using The Z Garbage Collector'), pause(.010));
+    assert.equal(p.sessions.length, 1);
+    const [session] = p.sessions;
+    assert.equal(session.collector, 'ZGC');
+    assert.equal(session.runtimeVersion, '27+35');
+    assert.equal(session.runtimeVersionLine, 4);
+    assert.equal(session.shenandoahMode, null);
+});
+
+test('a startup following an incomplete phase and pressure signal isolates both from the next JVM', () => {
+    const p = parse(line(.001, 'GC(0) Pause Young (Normal)', 'gc,start'),
+        line(.002, 'OutOfMemoryError: Java heap space'), line(.003, 'Using G1'), pause(.010));
+    const event = p.events[0];
+    assert.equal(event.line, 4);
+    assert.notEqual(event.session, p.signals[0].session);
+    assert.deepEqual(analyzeGc(p).findings, []);
+});
+
+test('a clock reset on a version record retains that version in the new JVM', () => {
+    const p = parse(line(40, 'Startup ranges for a previous JVM'), line(.001, 'Version: 27+35 (release)', 'gc,init'),
+        line(.002, 'Using The Z Garbage Collector'), pause(.010));
+    assert.equal(p.sessions.length, 1);
+    assert.equal(p.sessions[0].runtimeVersion, '27+35');
+    assert.equal(p.sessions[0].runtimeVersionLine, 2);
+});
+
 test('HotSpot VM 25 in a Java 8 banner is not Java 25',()=>{
     const p=parse('OpenJDK 64-Bit Server VM (25.504-b01) for linux JRE (Zulu) (1.8.0_504-b01)','0.100: [GC (Allocation Failure) [PSYoungGen: 10K->2K(20K)] 10K->2K(40K), 0.001 secs]');
     assert.equal(p.sessions[0].version,8);

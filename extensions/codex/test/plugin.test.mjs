@@ -489,6 +489,24 @@ test('GC restarts are separate sessions, and concurrent cycles are excluded from
     await fails('analyze_gc_log', { path: filename, session: 7 }, /Unknown JVM session/);
 });
 
+test('GC defaults to the first analyzable segment after an incomplete JVM startup', async () => {
+    const filename = path.join(temporary, 'gc-partial-startup.log');
+    await writeFile(filename, [
+        '[0.001s][info][gc] Using Shenandoah',
+        '[0.002s][info][gc,init] Version: 28-beta+26-ea (release)',
+        '[0.003s][info][gc,init] Mode: generational',
+        '[0.001s][info][gc] Using Shenandoah',
+        '[0.010s][info][gc] GC(0) Pause Init Mark 0.008ms',
+    ].join('\n'));
+    const result = await call('analyze_gc_log', { path: filename });
+    assert.equal(result.sessions.length, 1);
+    assert.equal(result.selectedSession, result.sessions[0].id);
+    assert.equal(result.sessions[0].runtimeVersion, null);
+    assert.equal(result.sessions[0].shenandoahMode, null);
+    assert.equal(result.stats.pauses, 1);
+    await fails('analyze_gc_log', { path: filename, session: 0 }, /Unknown JVM session/);
+});
+
 test('Java, GC and TLS knowledge is available without network access', async () => {
     for (const query of ['virtual threads', 'gc', 'certificate_required']) {
         const found = await call('search_knowledge', { query });

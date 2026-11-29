@@ -105,6 +105,8 @@ Förväntat resultat är en misslyckad handskakning med raden 2 som evidens för
 
 Om en logg börjar efter initieringen kan den fortfarande innehålla fullt läsbara GC-händelser. Saknas den relevanta metadata-raden får läge eller build förbli okänt. [Kommandon och kontrollsummor för de tre EA-körningarna](../frontend/test/gc/fixtures/jdk28-shenandoah/provenance.json) · [JEP 535](https://openjdk.org/jeps/535).
 
+Ett ytterligare acceptansfall är en sammanfogad fil där första JVM-starten hinner skriva `Mode: generational` men saknar GC-pauser. Om nästa start bara skriver `Using Shenandoah` och en paus ska den pausen visa okänt läge och okänd build. Det gäller även när Codex väljer det första segmentet med analyserbara händelser.
+
 ## Java-spaningen den 29 november 2026
 
 Oracles säkerhetskalender anger **15 december 2026** för nästa CSPU och **19 januari 2027** för nästa kvartalsvisa CPU. Dessa är datum för bevakning. Kontrollera den publicerade bulletinens Java-rader och leverantörens fullständiga build inför en driftåtgärd. Oracle publicerade JDK `25.0.5.1+4` den 17 november och monitorändringen i BPR `25.0.5.1.1` den 24 november. En tråd i vänteläge i en enstaka dump visar det observerade tillståndet. Utredning av ett möjligt JVM-fel kräver även build och fler observationer. [Oracles säkerhetsbulletin](https://www.oracle.com/security-alerts/cspunov2026.html) · [Oracles JDK 25-releaseanteckningar](https://www.oracle.com/java/technologies/javase/25-0-5-1-relnotes.html).

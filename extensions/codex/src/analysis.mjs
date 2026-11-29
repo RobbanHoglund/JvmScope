@@ -111,8 +111,9 @@ export function analyzeTls(captures, { offset = 0, limit = 10 } = {}) {
             'Interleaved records inside a source range may belong to other connections. A ClientHello or Finished alone does not establish final success.'] };
 }
 
-export function analyzeGarbageCollection(captures, { session = 0, pauseBudgetMs = 200, offset = 0, limit = 10 } = {}) {
+export function analyzeGarbageCollection(captures, { session: requestedSession, pauseBudgetMs = 200, offset = 0, limit = 10 } = {}) {
     const parsed = parseGcLog(captures[0].text);
+    const session = requestedSession ?? parsed.sessions[0].id;
     if (!parsed.sessions.some(s => s.id === session)) throw new Error('Unknown JVM session. Use a session id returned in sessions.');
     const analysis = analyzeGc(parsed, { session, pauseBudgetMs });
     const eventsById = new Map(analysis.events.map(event => [event.id, event]));
