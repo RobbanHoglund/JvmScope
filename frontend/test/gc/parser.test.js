@@ -301,3 +301,30 @@ test('a mode header also separates init-only and previously active segments with
     assert.equal(z.sessions[0].collector, 'ZGC');
     assert.equal(z.sessions[0].shenandoahMode, null);
 });
+
+test('exact adjacent duplicate Shenandoah mode records retain the original initialization and physical source lines', () => {
+    const raw = readFileSync(new URL('default.txt', shenandoahFixtures), 'utf8');
+    const lines = raw.split(/\r?\n/);
+    assert.match(lines[22], /Mode: generational$/);
+    for (const duplicates of [1, 2]) {
+        const input = lines.slice();
+        input.splice(23, 0, ...Array(duplicates).fill(lines[22]));
+        const p = parseGcLog(input.join('\n'));
+        assert.equal(p.sessions.length, 1);
+        const [session] = p.sessions;
+        assert.equal(session.id, 0);
+        assert.equal(session.runtimeVersion, '28-beta+26-ea');
+        assert.equal(session.runtimeVersionLine, 7);
+        assert.equal(session.shenandoahMode, 'generational');
+        assert.equal(session.shenandoahModeLine, 23);
+        assert.equal(p.events.length, 4);
+        assert.equal(analyzeGc(p, {session:session.id}).stats.pauses, 3);
+        assert.ok(!p.warnings.some(w => /Multiple JVM segments|no completed phases/.test(w)));
+        assert.ok(p.events.every(e => e.line >= 28 + duplicates && e.endLine <= input.length));
+    }
+    // Identical records after actual activity still mark a new startup.
+    const cropped = raw.trimEnd().split(/\r?\n/).slice(22).join('\n');
+    const repeated = parseGcLog(cropped + '\n' + cropped);
+    assert.deepEqual(repeated.sessions.map(s => [s.shenandoahMode, s.shenandoahModeLine]), [['generational',1],['generational',10]]);
+    assert.deepEqual(repeated.sessions.map(s => analyzeGc(repeated, {session:s.id}).stats.pauses), [3,3]);
+});

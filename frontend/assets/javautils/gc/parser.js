@@ -170,6 +170,10 @@ export function parseGcLog(input) {
             // nor a version and the uptime reset is smaller than 1 second.
             // A conflicting mode during another collector's initialization
             // is still ignored, not promoted to a Shenandoah segment.
+            // A byte-identical adjacent initialization line may have been
+            // duplicated by log collection. Retain the original source line
+            // and build; only deduplicate before any activity in this segment.
+            if (mode && session.shenandoahModeLine !== null && !hasSegmentActivity() && raw === lines[i - 1]) continue;
             if (mode && (session.collector === 'Shenandoah' || session.collector === 'Unknown' || hasSegmentActivity())) {
                 startSegment(session.shenandoahMode !== null);
             }

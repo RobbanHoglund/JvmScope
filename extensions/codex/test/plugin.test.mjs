@@ -834,3 +834,61 @@ test('packaged GC selects separate modes and pause counts in concatenated mode-o
     assert.equal(second.eventCount,4);
     assert.equal(second.stats.pauses,3);
 });
+
+test('packaged TLS preserves real TLS 1.3 and resumed TLS 1.2 outcomes after an isolated client key exchange', async () => {
+    for (const [scenario, expected, basis] of [
+        ['tlsv1.3-success','success','tls13-encrypted-extensions'],
+        ['tlsv1.2-resumption','success','tls12-resumed-session-id'],
+        ['tlsv1.3-untrusted','failure','tls13-encrypted-extensions'],
+    ]) for (const role of ['client','server']) {
+        const file = await readFile(path.join(repo, 'frontend/test/tls/fixtures/runtime', 'jdk27-' + scenario + '-' + role + '.txt'), 'utf8');
+        const verb = role === 'client' ? 'Produced' : 'Consuming';
+        const lines = file.split(/\r?\n/);
+        const helloLines = lines.flatMap((line,i) => line.includes(verb + ' ClientHello handshake message') ? [i] : []);
+        const start = helloLines[scenario === 'tlsv1.2-resumption' ? 1 : 0];
+        const originalText = scenario === 'tlsv1.2-resumption' ? lines.slice(start).join('\n') : file;
+        const filename = path.join(temporary, 'tls-protocol-boundary-' + scenario + '-' + role + '.txt');
+        await writeFile(filename, originalText);
+        const original = (await call('analyze_tls_log', {path:filename})).interactions.items[0];
+        assert.equal(original.outcome, expected);
+        const input = lines[start].split('|').slice(0,6).join('|') + '|' + verb + ' ECDHE ClientKeyExchange handshake message\n' + originalText;
+        await writeFile(filename, input);
+        const report = await call('analyze_tls_log', {path:filename});
+        assert.deepEqual(report.interactions.items.map(i => i.outcome), ['unknown',expected]);
+        const [fragment,fresh] = report.interactions.items;
+        assert.equal(fragment.evidence.items[0].startLine,1);
+        assert.equal(fresh.failureReason,original.failureReason);
+        assert.equal(fresh.tlsVersion,original.tlsVersion);
+        assert.equal(fresh.direction,original.direction);
+        assert.equal(fresh.orphanBoundaryEvidence.basis,basis);
+        assert.ok(fresh.orphanBoundaryEvidence.sourceLines.every(line => fresh.evidence.items.some(e => e.startLine <= line && line <= e.endLine)));
+        for (const e of fresh.evidence.items) {
+            const source = await call('read_capture_lines', {path:filename,sha256:report.sources[0].sha256,startLine:e.startLine,endLine:e.startLine});
+            assert.ok(source.lines[0].text.endsWith(e.message));
+        }
+    }
+});
+
+test('packaged GC keeps the original JVM build with an adjacent exact initialization-mode duplicate', async () => {
+    const raw = await readFile(path.join(repo, 'frontend/test/gc/fixtures/jdk28-shenandoah/default.txt'), 'utf8');
+    const lines = raw.split(/\r?\n/);
+    assert.match(lines[22], /Mode: generational$/);
+    lines.splice(23,0,lines[22]);
+    const filename = path.join(temporary, 'gc-duplicate-mode.log');
+    await writeFile(filename,lines.join('\n'));
+    const report = await call('analyze_gc_log',{path:filename});
+    assert.equal(report.sessions.length,1);
+    const [session] = report.sessions;
+    assert.equal(report.selectedSession,session.id);
+    assert.equal(session.id,0);
+    assert.equal(session.runtimeVersion,'28-beta+26-ea');
+    assert.equal(session.runtimeVersionLine,7);
+    assert.equal(session.shenandoahMode,'generational');
+    assert.equal(session.shenandoahModeLine,23);
+    assert.equal(report.eventCount,4);
+    assert.equal(report.stats.pauses,3);
+    assert.ok(!report.warnings.some(w => /Multiple JVM segments|no completed phases/.test(w)));
+    const selected = await call('analyze_gc_log',{path:filename,session:session.id});
+    assert.equal(selected.selectedSession,0);
+    assert.deepEqual(selected.stats,report.stats);
+});

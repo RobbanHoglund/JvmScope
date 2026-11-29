@@ -83,8 +83,10 @@ export function analyzeTls(captures, { offset = 0, limit = 10 } = {}) {
     const interactions = result.interactions.map(i => {
         const records = i.observedRecords || [];
         const last = records.at(-1);
+        const boundaryLines = i.orphanBoundaryEvidence?.sourceLines || [];
         const evidence = records.filter(r => /fatal|exception|failed|failure|negotiated protocol/i.test(r.message)
             || TLS_KEY_EXCHANGE_MESSAGE.test(r.message)
+            || boundaryLines.some(line => line >= r.sourceStart && line < r.sourceStart + r.rawEnd - r.rawStart)
             // These are raw observations, not connection-attributed stages.
             || (isTlsCorrelationAmbiguous(i) && /^(?:Produced|Consuming) (?:client |server )?Finished handshake message\b/i.test(r.message))).map(r => ({
             startLine: r.sourceStart + r.prefixLength - 1, endLine: r.sourceStart + r.rawEnd - r.rawStart - 1, message: r.message,
@@ -101,6 +103,7 @@ export function analyzeTls(captures, { offset = 0, limit = 10 } = {}) {
         return { id: i.id, outcome: i.outcome, direction: i.direction, tlsVersion: i.tlsVersion,
             cipherSuite: i.cipherSuite, peerHost: i.peerHost, peerHostSource: i.peerHostSource,
             correlationQuality: i.correlationQuality, correlationWarnings: i.correlationWarnings,
+            ...(i.orphanBoundaryEvidence ? { orphanBoundaryEvidence: i.orphanBoundaryEvidence } : {}),
             timeQuality: i.timeQuality, durationMs: i.durationMs, failureReason: i.failureReason,
             explanation: i.failureReason ? explainIssueSections(i.failureReason) : null,
             startLine: records[0]?.sourceStart ?? null,

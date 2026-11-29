@@ -270,3 +270,97 @@ test('an unresolved server exchange or multiple client exchanges are not isolate
         assert.ok(pair.every(i => i.correlationQuality === 'ambiguous-thread'));
     }
 });
+
+test('isolated ClientKeyExchange does not suppress complete TLS 1.3 or resumed TLS 1.2 outcomes in real client and server logs', () => {
+    for (const [scenario, expected, version, basis] of [
+        ['tlsv1.3-success', 'success', 'TLSv1.3', 'tls13-encrypted-extensions'],
+        ['tlsv1.2-resumption', 'success', 'TLSv1.2', 'tls12-resumed-session-id'],
+        ['tlsv1.3-untrusted', 'failure', 'TLSv1.3', 'tls13-encrypted-extensions'],
+        ['tlsv1.2-success', 'success', 'TLSv1.2', 'full-client-key-exchange'],
+    ]) for (const role of ['client', 'server']) {
+        const file = readFileSync(new URL('./fixtures/runtime/jdk27-' + scenario + '-' + role + '.txt', import.meta.url), 'utf8');
+        const verb = role === 'client' ? 'Produced' : 'Consuming';
+        const hello = verb + ' ClientHello handshake message';
+        const lines = file.split(/\r?\n/);
+        const indices = lines.flatMap((line, i) => line.includes(hello) ? [i] : []);
+        const input = scenario === 'tlsv1.2-resumption' ? lines.slice(indices[1]).join('\n') : file;
+        const prefix = lines[indices[scenario === 'tlsv1.2-resumption' ? 1 : 0]].split('|').slice(0, 6).join('|');
+        const original = analyzeTlsLog(input).interactions[0];
+        assert.equal(original.outcome, expected, scenario + ' ' + role);
+        const raw = prefix + '|' + verb + ' ECDHE ClientKeyExchange handshake message\n' + input;
+        const report = analyzeTlsLog(raw);
+        assert.deepEqual(report.interactions.map(i => i.outcome), ['unknown', expected], scenario + ' ' + role);
+        const [fragment, fresh] = report.interactions;
+        assert.equal(fragment.failureReason, null);
+        assert.equal(fragment.correlationQuality, 'thread-based');
+        assert.equal(fresh.correlationQuality, original.correlationQuality);
+        assert.equal(fresh.failureReason, original.failureReason);
+        assert.equal(fresh.tlsVersion, version);
+        assert.equal(fresh.direction, original.direction);
+        assert.equal(fresh.orphanBoundaryEvidence.basis, basis);
+        assert.ok(fresh.orphanBoundaryEvidence.sourceLines.every(line => line > 1));
+        const evidenceLines = fresh.orphanBoundaryEvidence.sourceLines.map(line => raw.split('\n')[line - 1]);
+        assert.ok(evidenceLines.some(line => line.includes('ClientHello handshake message')));
+        assert.ok(evidenceLines.some(line => line.includes('ServerHello handshake message')));
+        if (basis === 'tls13-encrypted-extensions') assert.ok(evidenceLines.some(line => line.includes('EncryptedExtensions')));
+        if (basis === 'tls12-resumed-session-id') assert.equal(evidenceLines.filter(line => /"session id"/.test(line)).length, 2);
+        assert.equal(tlsObservedSequence(fragment)[0].sourceLine, 1);
+        for (const event of tlsObservedSequence(fresh)) {
+            assert.equal(fresh.rawLines[event.rawIndex], raw.split(/\r?\n/)[event.sourceLine - 1]);
+        }
+    }
+});
+
+test('TLS version and resumption evidence are ordered, negotiated and direction-compatible', () => {
+    const orphan = line('Produced ECDHE ClientKeyExchange handshake message');
+    const start = [hello(), line('Consuming ServerHello handshake message')];
+    const finished = [line('Consuming server Finished handshake message'), line('Produced client Finished handshake message')];
+    const ee = line('Consuming EncryptedExtensions handshake message');
+    const v13 = line('Negotiated protocol version: TLSv1.3');
+    const v12 = line('Negotiated protocol version: TLSv1.2');
+    const cke = line('Produced ECDHE ClientKeyExchange handshake message');
+    const certFailure = line('Fatal (CERTIFICATE_UNKNOWN): certificate validation failed');
+    const sessionHello = (verb, type, id, version = 'TLSv1.2') => [
+        line(verb + ' ' + type + 'Hello handshake message ('),
+        '"' + type + 'Hello": {',
+        '  "' + type.toLowerCase() + ' version": "' + version + '",',
+        '  "session id": "' + id + '"',
+        '}', ')',
+    ];
+    const id = '1234AABB';
+    const sameIds = [...sessionHello('Produced', 'Client', id), ...sessionHello('Consuming', 'Server', id)];
+    const mismatchedIds = [...sessionHello('Produced', 'Client', id), ...sessionHello('Consuming', 'Server', '4321AABB')];
+    const emptyIds = [...sessionHello('Produced', 'Client', ''), ...sessionHello('Consuming', 'Server', '')];
+    for (const [name, records] of [
+        ['offered TLS1.3 only', [...start, ee, ...finished]],
+        ['version without TLS1.3 flight', [...start, v13, ...finished]],
+        ['wrong EncryptedExtensions direction', [...start, v13, line('Produced EncryptedExtensions message'), ...finished]],
+        ['version after Finished', [...start, ee, ...finished, v13]],
+        ['EncryptedExtensions after Finished', [...start, v13, ...finished, ee]],
+        ['contradictory versions', [...start, v13, v12, ee, ...finished]],
+        ['TLS1.3 plus legacy key exchange', [...start, v13, cke, ee, ...finished]],
+        ['fatal before fresh evidence', [...start, certFailure, v13, ee, ...finished]],
+        ['ticket support only', [...start, v12, line('Stateless resumption supported'), ...finished]],
+        ['different session IDs', [...mismatchedIds, v12, ...finished]],
+        ['empty session IDs', [...emptyIds, v12, ...finished]],
+        ['unnegotiated version', [...sameIds, ...finished]],
+        ['TLS1.3 compatibility ID echo', [...sameIds, v13, ...finished]],
+        ['explicit rejection', [...sameIds, v12, line('Session not resumed.'), ...finished]],
+        ['full certificate flight', [...sameIds, v12, line('Consuming server Certificate handshake message'), ...finished]],
+        ['abbreviated Finished wrong order', [...sameIds, v12, ...finished.slice().reverse()]],
+    ]) {
+        const pair = parse(orphan, ...records);
+        assert.deepEqual(pair.map(i => i.outcome), ['unknown', 'unknown'], name);
+        assert.ok(pair.every(i => i.correlationQuality === 'ambiguous-thread'), name);
+        assert.equal(pair[1].orphanBoundaryEvidence, undefined, name);
+    }
+    const resumed = parse(orphan, ...sameIds, v12, ...finished);
+    assert.deepEqual(resumed.map(i => i.outcome), ['unknown', 'success']);
+    assert.equal(resumed[1].orphanBoundaryEvidence.basis, 'tls12-resumed-session-id');
+    const tls13 = parse(orphan, ...start, v13, ee, ...finished);
+    assert.deepEqual(tls13.map(i => i.outcome), ['unknown', 'success']);
+    assert.equal(tls13[1].orphanBoundaryEvidence.basis, 'tls13-encrypted-extensions');
+    const rejected = parse(orphan, ...start, v13, ee, certFailure);
+    assert.deepEqual(rejected.map(i => i.outcome), ['unknown', 'failure']);
+    assert.match(rejected[1].failureReason, /certificate validation failed/);
+});
