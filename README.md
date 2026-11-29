@@ -44,7 +44,7 @@ or HTML export. Findings retain their original evidence when inputs change;
 reload removes them. Table filters are recorded context, not exclusions from
 blocking evidence. [Implementation and verification](docs/JVMSCOPE-HO-001.md).
 
-Both tools include searchable Help and a **Browse examples** library: 18 thread
+Both tools include searchable Help and a **Browse examples** library: 19 thread
 examples and 20 TLS examples. Try the four-snapshot CPU-hot program, virtual
 workers, a monitor deadlock, or TLS trust and client-authentication failures
 without supplying a private capture. [Example guide and provenance](docs/EXAMPLES.md).

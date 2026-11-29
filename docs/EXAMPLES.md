@@ -12,7 +12,7 @@ The original quick **Sample / Full sample** buttons remain available.
 
 ## Available examples
 
-TDA has 18 examples: the original three-snapshot overview, a confirmed monitor
+TDA has 19 examples: the original three-snapshot overview, a confirmed monitor
 deadlock, persistent monitor contention, ReentrantLock contention, a class
 initialization stall, four real CPU-hot snapshots, five real virtual workers,
 idle workers, thread identity over
