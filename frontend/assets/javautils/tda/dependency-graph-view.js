@@ -1,4 +1,5 @@
 import { describeLockCoverage } from './lock-coverage.js';
+import { threadJoinSummary } from './dump-to-file.js';
 import { saveBlob } from '../host/platform.js';
 import { buildThreadDependencyGraph, graphResourceIdentity } from './dependency-graph.js';
 import {
@@ -303,6 +304,7 @@ function nodeRadius(node) {
 function edgeLabel(edge) {
     if (edge.type === 'dependency') {
         if (edge.confirmedDeadlock) return edge.locks?.length === 1 ? `DEADLOCK · ${compactLockId(edge.locks[0].lockId)}` : 'DEADLOCK';
+        if (edge.joinEvidence) return 'THREAD.JOIN';
         if (edge.className) return 'CLASS INIT';
         if (edge.locks?.length === 1) return shortLockId(edge.locks[0].lockId);
         return edge.locks?.length ? `${edge.locks.length} locks` : 'depends on';
@@ -311,7 +313,7 @@ function edgeLabel(edge) {
     if (edge.type === 'class-init-wait') return 'CLASS INIT';
     if (edge.type === 'initialize') return 'INITIALIZED BY';
     if (edge.type === 'mount') return 'MOUNTED ON';
-    if (edge.type === 'await') return 'NOTIFY';
+    if (edge.type === 'await') return edge.relationKind === 'thread-join-unresolved' ? 'JOIN (UNRESOLVED)' : 'NOTIFY';
     return edge.lockId ? shortLockId(edge.lockId) : relationLabel(edge.type).toUpperCase();
 }
 
@@ -375,6 +377,7 @@ class ThreadDependencyGraphView {
             hiddenWaiterCountByLock: new Map(),
             visibleWaiterIdsByLock: new Map(),
             hiddenWaiterObservationCount: 0,
+            hiddenJoinCount: 0,
             hiddenLockCount: 0,
             filteredByTypeCount: 0,
             filteredUnresolvedCount: 0,
@@ -668,6 +671,7 @@ class ThreadDependencyGraphView {
         if (resourceView) {
             edges = this.model.resourceEdges.filter((edge) => {
                 if (edge.type === 'mount') return this.options.showMounts;
+                if (edge.joinEvidence) return this.options.showWaits;
                 const lockNodeId = resourceEdgeLockId(edge);
                 if (lockNodeId && !allowedLockIds.has(lockNodeId)) return false;
                 if (edge.type === 'wait' || edge.type === 'park' || edge.type === 'class-init-wait') return this.options.showWaits;
@@ -682,7 +686,7 @@ class ThreadDependencyGraphView {
                     const lockNodeId = lockNodeIdForReference(lock);
                     return lockNodeId && allowedLockIds.has(lockNodeId);
                 });
-                if (originalLocks.length && !locks.length) return [];
+                if (originalLocks.length && !locks.length && !edge.joinEvidence) return [];
                 return [{
                     ...edge,
                     locks,
@@ -778,6 +782,12 @@ class ThreadDependencyGraphView {
                 eligibleLockCount: visibility.eligibleLockCount,
             };
 
+            // Keep the new direct join links visible in the default view,
+            // with a separate density budget rather than treating them as locks.
+            const joinEdges = edges.filter(edge => edge.joinEvidence);
+            const joinBudget = visibility.profile.maxLocks * visibility.profile.maxWaitersPerLock;
+            const visibleJoinIds = new Set(joinEdges.slice(0, joinBudget).map(edge => edge.id));
+            meta.hiddenJoinCount = joinEdges.length - visibleJoinIds.size;
             if (resourceView) {
                 const awaiterIdsByLock = new Map();
                 for (const lockNode of visibility.selectedLocks) {
@@ -787,6 +797,7 @@ class ThreadDependencyGraphView {
                     awaiterIdsByLock.set(lockNode.id, new Set(awaiterIds));
                 }
                 edges = edges.filter((edge) => {
+                    if (edge.joinEvidence) return visibleJoinIds.has(edge.id);
                     const lockNodeId = resourceEdgeLockId(edge);
                     if (!lockNodeId || !visibility.selectedLockIds.has(lockNodeId)) return false;
                     if (edge.type === 'wait' || edge.type === 'park' || edge.type === 'class-init-wait') {
@@ -805,11 +816,14 @@ class ThreadDependencyGraphView {
                         if (!lockNodeId || !visibility.selectedLockIds.has(lockNodeId)) return false;
                         return visibility.visibleWaiterIdsByLock.get(lockNodeId)?.has(endpointId(edge.source)) || false;
                     });
-                    if (!locks.length) return [];
+                    const visibleJoin = edge.joinEvidence && visibleJoinIds.has(edge.id);
+                    if (!locks.length && !visibleJoin) return [];
                     return [{
                         ...edge,
                         locks,
-                        label: locks.length === 1 ? locks[0].lockId : `${locks.length} locks`,
+                        joinEvidence: visibleJoin ? edge.joinEvidence : undefined,
+                        waitKinds: visibleJoin ? edge.waitKinds : edge.waitKinds?.filter(kind => kind !== 'thread-join'),
+                        label: visibleJoin ? 'Thread.join()' : locks.length === 1 ? locks[0].lockId : `${locks.length} locks`,
                     }];
                 });
             }
@@ -1677,6 +1691,10 @@ class ThreadDependencyGraphView {
             ['Shown', `${this.visibleNodes.length} nodes · ${visibleThreadCount}/${this.model.threadNodes.length} threads · ${visibleResourceCount}/${this.model.lockNodes.length} resources · ${this.visibleEdges.length} links`],
             ['Snapshot', `${metrics.contendedLockCount} contended resources · ${metrics.classInitializationResourceCount} class init · ${metrics.unresolvedWaitCount} unresolved waits · ${metrics.confirmedDeadlockCycleCount} confirmed deadlock cycles`],
         ];
+        if (this.model.metrics.threadJoinCount || this.model.metrics.unresolvedThreadJoinCount) {
+            values.push(['Thread.join()', `${this.model.metrics.threadJoinCount} linked · ${this.model.metrics.unresolvedThreadJoinCount} unresolved`]);
+        }
+        if (this.projectionMeta.hiddenJoinCount) values.push(['Join links hidden by density', String(this.projectionMeta.hiddenJoinCount)]);
         if (this.projectionMeta.hiddenLockCount || this.projectionMeta.hiddenWaiterObservationCount) {
             values.push(['Hidden by density', `${this.projectionMeta.hiddenLockCount || 0} resources · ${this.projectionMeta.hiddenWaiterObservationCount || 0} waiter observations`]);
         }
@@ -2131,6 +2149,11 @@ class ThreadDependencyGraphView {
         if (node.isVirtualThread != null) appendFact(facts, 'Thread kind', node.isVirtualThread ? 'Virtual' : 'Platform');
         if (node.carrierId) appendFact(facts, 'Carrier', this.fullNodeById.get(node.carrierId)?.label || 'Not resolved');
         appendFact(facts, 'JVM id', node.jvmId ?? '—');
+        if (node.rawThread?.threadObj) appendFact(facts, 'Thread object', node.rawThread.threadObj);
+        if (node.rawThread?.threadJoin) {
+            appendFact(facts, 'Thread.join()', threadJoinSummary(node.rawThread.threadJoin));
+            if (node.rawThread.threadJoin.targetObject) appendFact(facts, 'Join waiting object', node.rawThread.threadJoin.targetObject);
+        }
         appendFact(facts, 'Native id', node.nativeIdDec ?? node.nid ?? '—');
         appendFact(facts, 'tid', node.tid || '—');
         const lockRole = this.threadLockRoleIndex.get(node.id);
@@ -2160,7 +2183,7 @@ class ThreadDependencyGraphView {
         this.renderRelationshipSection('Waits for resources', node.waitingLockIds, 'resource');
         this.renderRelationshipSection('Holds resources', node.heldLockIds, 'resource');
         this.renderRelationshipSection('Depends on threads', node.dependencyTargetIds, 'dependency-target');
-        this.renderRelationshipSection('Blocks / owns for threads', node.dependencySourceIds, 'dependency-source');
+        this.renderRelationshipSection('Threads depending on this thread', node.dependencySourceIds, 'dependency-source');
 
         const noteSection = this.addInspectorSection('Evidence boundary');
         noteSection.appendChild(createElement(
@@ -2168,7 +2191,7 @@ class ThreadDependencyGraphView {
             'dependency-graph-inspector-note',
             node.deadlocked
                 ? 'This thread is backed by the JVM Java-level deadlock section. The cycle is a confirmed snapshot fact.'
-                : 'Wait-for and owner links are matched from lock identifiers observed in the same snapshot. They do not prove wait duration, root cause, or uninterrupted ownership.',
+                : 'Wait-for links use same-snapshot lock evidence or a Thread.join stack and matching thread object. A join waits for termination, not lock ownership. Non-atomic sampling cannot prove duration, root cause, or continuous waiting.',
         ));
     }
 
@@ -2308,15 +2331,20 @@ class ThreadDependencyGraphView {
         const source = this.fullNodeById.get(endpointId(edge.source));
         const target = this.fullNodeById.get(endpointId(edge.target));
         tooltip.replaceChildren();
+        const relation = edge.joinEvidence ? 'waits for termination of' : edge.relationKind === 'thread-join-unresolved' ? 'joins unresolved object' : relationLabel(edge.type);
         const header = createElement('div', 'dependency-graph-tooltip-header');
         header.append(
             createElement('div', 'dependency-graph-tooltip-kicker', edge.confirmedDeadlock ? 'JVM-confirmed deadlock edge' : 'Observed snapshot relationship'),
-            createElement('div', 'dependency-graph-tooltip-title', `${source?.label || 'Unknown'} ${relationLabel(edge.type)} ${target?.label || 'Unknown'}`),
+            createElement('div', 'dependency-graph-tooltip-title', `${source?.label || 'Unknown'} ${relation} ${target?.label || 'Unknown'}`),
         );
         tooltip.appendChild(header);
         const body = createElement('div', 'dependency-graph-tooltip-body');
         const facts = createElement('dl', 'dependency-graph-tooltip-facts');
-        appendFact(facts, 'Relation', relationLabel(edge.type));
+        appendFact(facts, 'Relation', relation);
+        if (edge.joinEvidence) {
+            appendFact(facts, 'Join waiting object', edge.joinEvidence.targetObject);
+            appendFact(facts, 'Wait type', edge.joinEvidence.timed ? 'Timed join' : 'Join without reported timeout');
+        }
         if (edge.lockId) appendFact(facts, 'Lock', edge.lockId);
         if (edge.lockType) appendFact(facts, 'Lock type', edge.lockType);
         if (edge.className) appendFact(facts, 'Class', edge.className);
@@ -2329,7 +2357,11 @@ class ThreadDependencyGraphView {
             'dependency-graph-tooltip-note',
             edge.confirmedDeadlock
                 ? 'The JVM deadlock section explicitly reports this cycle.'
-                : edge.className
+                : edge.joinEvidence
+                    ? 'Thread.join stack and waitingOn match a single thread object in this snapshot. Identity hashes can collide; the capture is not atomic. This is not a JVM-confirmed deadlock.'
+                    : edge.relationKind === 'thread-join-unresolved'
+                    ? 'A Thread.join stack was observed but the target could not be matched uniquely. No thread dependency is inferred.'
+                    : edge.className
                     ? 'HotSpot reports the class-initialization waiter, and the initializer is matched by an exact <clinit> frame in this snapshot. Duration and loss of progress are not established.'
                 : 'Matched from same-snapshot wait and held-lock identifiers. This does not establish duration or application-level causality.',
         ));

@@ -6,7 +6,7 @@ import { allocationCounterBounds } from './allocation-metrics.js';
  * parser behavior can be characterized with Node's built-in test runner.
  */
 
-import { parseFileThreadHeader, parseModernLockLine, readJsonThreadDump, resolveJsonCarriers } from './dump-to-file.js';
+import { parseFileThreadHeader, parseModernLockLine, readJsonThreadDump, resolveJsonCarriers, resolveThreadJoins } from './dump-to-file.js';
 import { assignThreadSourceKeys } from './identity.js';
 import { parseSnapshotTimestamp } from './time-quality.js';
 import { classicRuntimeInfo, fileRuntimeInfo } from './runtime-info.js';
@@ -410,7 +410,7 @@ export function parseThreadDump(text, { snapshotIndex = 0, diagnostics = null, s
             diagnostics.skippedRecords = json.skipped || 0;
             diagnostics.collectionIncomplete = Boolean(json.collectionIncomplete);
         }
-        return resolveJsonCarriers(assignThreadSourceKeys(json.threads.map(record => {
+        return resolveThreadJoins(resolveJsonCarriers(assignThreadSourceKeys(json.threads.map(record => {
             const thread = parseThreadDump(record.analysisText, { snapshotIndex })[0];
             thread.format = 'hotspot-file-json';
             thread.threadName = record.value.name;
@@ -428,7 +428,7 @@ export function parseThreadDump(text, { snapshotIndex = 0, diagnostics = null, s
             thread.classInitializationWaits = [];
             for (const item of thread.initializingClasses) item.rawLineNumber = null;
             return thread;
-        }), snapshotIndex));
+        }), snapshotIndex)));
     }
     const lines = source.split('\n');
     const threads = [];
@@ -457,6 +457,7 @@ export function parseThreadDump(text, { snapshotIndex = 0, diagnostics = null, s
         const header = parseThreadHeader(line);
         if (header) {
             flush();
+            if (header.invalidCpuTime && diagnostics) diagnostics.skippedRecords = (diagnostics.skippedRecords || 0) + 1;
             const cpu = toNumberOrNull(header.cpu);
             const elapsed = toNumberOrNull(header.elapsed);
             const headerFields = splitThreadHeader(line)?.rest || '';
@@ -539,7 +540,7 @@ export function parseThreadDump(text, { snapshotIndex = 0, diagnostics = null, s
     }
 
     flush();
-    return resolveEmbeddedCarriers(assignThreadSourceKeys(threads, snapshotIndex));
+    return resolveThreadJoins(resolveEmbeddedCarriers(assignThreadSourceKeys(threads, snapshotIndex)));
 }
 
 export function parseDeadlocks(text) {

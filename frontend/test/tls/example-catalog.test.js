@@ -14,7 +14,7 @@ const tdaCounts = {
     'tda-reentrant-lock': [2], 'tda-class-init': [3],
     'tda-idle': [3], 'tda-lifecycle': [2, 2, 2], 'tda-partial': [2, 1],
     'tda-java25-classic': [3], 'tda-java25-plain': [4], 'tda-java26-json': [6],
-    'tda-java28-file-cpu': [10, 10], 'tda-java27-json': [6], 'tda-java27-virtual': [2],
+    'tda-java28-file-cpu': [10, 10], 'tda-java28-thread-join': [5], 'tda-java27-json': [6], 'tda-java27-virtual': [2],
     'tda-java26-runtime': [30, 30, 30], 'tda-java27-runtime': [28, 28, 28],
 };
 
@@ -83,6 +83,14 @@ for (const sample of THREAD_EXAMPLES) test(`${sample.title} produces its declare
             assert.equal(virtual.cpuMs, null);
             assert.equal(virtual.cpuRatePercent, null);
         }
+    }
+    if (sample.id === 'tda-java28-thread-join') {
+        assert.equal(sample.origin, 'Synthetic scenario');
+        const threads = result.parsedDumps[0].threads;
+        assert.equal(threads.find(t => t.jvmId === 1).threadJoin.targetJvmId, 23);
+        assert.equal(threads.find(t => t.jvmId === 23).threadJoin.targetJvmId, 25);
+        assert.equal(threads.find(t => t.jvmId === 26).threadJoin, null);
+        assert.ok(threads.every(t => !t.isDeadlocked));
     }
     if (sample.id === 'tda-virtual-workers') {
         assert.equal(sample.origin, 'Controlled capture');

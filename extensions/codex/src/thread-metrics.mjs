@@ -6,7 +6,8 @@ const finite = n => typeof n === 'number' && Number.isFinite(n) && n >= 0;
 export function fileThreadFields(thread) {
     if (!['hotspot-file-json', 'hotspot-file-text'].includes(thread?.format)) return {};
     return { format: thread.format, threadObj: thread.threadObj ?? null, observationTime: thread.observationTime ?? null,
-        cpuTimeNs: thread.cpuTimeNs ?? null, cpuMs: thread.cpuMs ?? null };
+        cpuTimeNs: thread.cpuTimeNs ?? null, cpuMs: thread.cpuMs ?? null,
+        ...(thread.threadJoin ? { threadJoin: { ...thread.threadJoin } } : {}) };
 }
 export function sourceEvidence(dump, thread, source) {
     const range = Number.isInteger(thread?.rawStartLine) && thread.rawStartLine > 0

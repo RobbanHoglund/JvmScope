@@ -3,8 +3,8 @@
  *
  * The graph deliberately separates direct JVM observations from derived wait-for
  * relationships:
- *   - resourceEdges represent parsed waits, holds, and virtual-thread mounts;
- *   - dependencyEdges connect a waiter to every owner observed for the same lock;
+ *   - resourceEdges represent parsed waits, holds, joins, and virtual-thread mounts;
+ *   - dependencyEdges connect a waiter to observed lock owners or a resolved Thread.join target;
  *   - confirmed JVM deadlock metadata is carried separately from inferred cycles.
  *
  * This module has no DOM or D3 dependencies and is covered by Node tests.
@@ -212,6 +212,7 @@ function addDependencyObservation(dependencyByPair, observation) {
         edge.locks.push({ lockId, lockType: lockType || null });
     }
     pushUnique(edge.waitKinds, text(observation.waitKind) || 'wait');
+    if (observation.joinEvidence) edge.joinEvidence = observation.joinEvidence;
     edge.deadlocked ||= Boolean(observation.deadlocked);
     edge.confirmedDeadlock ||= Boolean(observation.confirmedDeadlock);
     edge.ambiguousOwner ||= Boolean(observation.ambiguousOwner);
@@ -530,7 +531,27 @@ export function buildThreadDependencyGraph(threads, deadlocks = []) {
 
     for (const node of threadNodes) {
         const thread = node.rawThread;
+        const join = thread.threadJoin;
+        const joinTarget = join?.status === 'resolved' ? threadNodeById.get('thread:' + join.targetSourceKey) : null;
+        // Do not model the target as a monitor owner. Thread.join is a
+        // termination dependency, not a monitor acquisition or a deadlock.
+        const resolvedJoin = joinTarget && joinTarget.rawThread.threadObj === join.targetObject;
+        if (resolvedJoin) {
+            addDependencyObservation(dependencyByPair, {
+                source: node.id, target: joinTarget.id, waitKind: 'thread-join', joinEvidence: join,
+                deadlocked: false, confirmedDeadlock: false, ambiguousOwner: false,
+            });
+            addResourceEdge(resourceEdgesById, {
+                id: 'resource:' + edgeKey('join', node.id, joinTarget.id),
+                source: node.id, target: joinTarget.id, type: 'dependency',
+                relationKind: 'thread-join', waitKinds: ['thread-join'], joinEvidence: join,
+                deadlocked: false, confirmedDeadlock: false,
+            });
+        }
         for (const lock of Array.isArray(thread?.waitingLocks) ? thread.waitingLocks : []) {
+            // Keep the parsed waitingOn in raw/thread details. In the graph,
+            // the direct join edge replaces the generic notification edge.
+            if (resolvedJoin && lock.kind === 'monitor-wait' && lock.lockId === join.targetObject) continue;
             const lockNode = getOrCreateLock(lockNodesByIdentity, lock);
             if (!lockNode) continue;
             const identity = lockIdentity(lock);
@@ -550,7 +571,7 @@ export function buildThreadDependencyGraph(threads, deadlocks = []) {
                 source: node.id,
                 target: lockNode.id,
                 type: relationType,
-                relationKind: text(lock?.kind) || relationType,
+                relationKind: join && lock.kind === 'monitor-wait' ? 'thread-join-unresolved' : text(lock?.kind) || relationType,
                 lockId: lockNode.lockId,
                 lockType: lockNode.lockType,
                 deadlocked,
@@ -713,7 +734,8 @@ export function buildThreadDependencyGraph(threads, deadlocks = []) {
     const resourceEdges = [...resourceEdgesById.values()];
     const dependencyEdges = [...dependencyByPair.values()].map((edge) => ({
         ...edge,
-        label: edge.className
+        label: edge.joinEvidence ? 'Thread.join()'
+            : edge.className
             ? `Class init: ${edge.className}`
             : edge.locks.length === 1
             ? edge.locks[0].lockId
@@ -748,6 +770,7 @@ export function buildThreadDependencyGraph(threads, deadlocks = []) {
     const unresolvedWaitCount = ownersObservedByWait.filter((count) => count === 0).length;
     const ambiguousWaitCount = ownersObservedByWait.filter((count) => count > 1).length;
     const isolatedThreadCount = threadNodes.filter((node) => node.resourceDegree === 0).length;
+    const resolvedJoinSources = new Set(dependencyEdges.filter(edge => edge.joinEvidence).map(edge => edge.source));
 
     return {
         nodes,
@@ -775,6 +798,8 @@ export function buildThreadDependencyGraph(threads, deadlocks = []) {
             classInitializerRelationCount: resourceEdges
                 .filter((edge) => edge.type === 'initialize').length,
             dependencyCount: dependencyEdges.length,
+            threadJoinCount: dependencyEdges.filter(edge => edge.joinEvidence).length,
+            unresolvedThreadJoinCount: threadNodes.filter(node => node.rawThread.threadJoin && !resolvedJoinSources.has(node.id)).length,
             contendedLockCount: contendedLockNodes.length,
             unresolvedWaitCount,
             ambiguousWaitCount,

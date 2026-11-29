@@ -121,3 +121,23 @@ För kommande Java-spaningar dokumenteras varje relevant formatändring med **up
 | Önskat resultat | 10 av 10 trådar i båda snapshots. Arbetstråden har 99,9 % i andra intervallet |
 | Regression att skydda | Virtuell tråd med `cpuTime=-1` får okänd CPU. Äldre filformat och klassiska dumpar kan fortfarande läsas |
 | Körbar kontroll | `npm --prefix frontend run test:tda` och `node --test frontend/test/tls/example-catalog.test.js` |
+
+## Exempel 4 · Thread.join och objektidentitet
+
+Välj **Java 28 EA · Thread.join dependency chain** i Browse examples. Exemplet är **syntetiskt** och använder samma fält som OpenJDK:s test av Thread.join i [JDK-8394915](https://github.com/openjdk/jdk/commit/5608271b38459abdd0c691230fb0896faa131f64). Det är inte ett nytt runtime-capture.
+
+| Tråd | Förväntat resultat |
+| --- | --- |
+| main #1 | WAITING, Thread.join() → payment-worker #23, java.lang.Thread@222b |
+| payment-worker #23 | WAITING, Thread.join() → database-worker #25, java.lang.VirtualThread@333c |
+| payment-worker #24 | RUNNABLE; samma namn räcker inte för matchning |
+| database-worker #25 | Virtuell tråd, CPU otillgänglig; slutpunkt i den observerade kedjan |
+| ordinary-object-wait #26 | Object.wait på Thread-objektet; ingen Thread.join-länk |
+
+Öppna **Thread Dependency Graph**. Två direkta THREAD.JOIN-länkar ska visas i resursvyn och i dependency-vyn. Slå på edge labels om de är dolda. Tråddetaljer visar målets JVM-ID och objektidentitet; källan är oförändrad. Välj Connected/Complete vid behov. Compact och Balanced begränsar antalet visade join-länkar och redovisar dolda länkar i grafens mått.
+
+En länks riktning är väntare → tråden vars avslut väntas på. Krav: WAITING/TIMED_WAITING, ett faktiskt Object.wait/Thread.join-stackmönster, ett entydigt waitingOn och en matchande threadObj inom samma snapshot. Saknad väntidentitet, dubletter eller hashkollision lämnar målet olöst. Vi använder inte trådnamn, minnesadresser eller objektidentitet mellan olika processer för att konstruera en sådan länk. Timed join kan löpa ut, och en cykel är observerad, aldrig automatiskt JVM-bekräftad deadlock. En file dump är inte atomär. Strukturerad samtidighets scope.join är en annan relation och får inte härledas från Thread.join.
+
+CPU-härdning: virtuella trådar med felaktigt angiven CPU och ogiltiga värden i text/JSON behålls med okänd CPU och partiell parsning, inte med ett påhittat mätvärde.
+
+[Körbart exempel](../testdata/thread-dumps/jdk28-thread-join.txt) · [Regressionstester](../frontend/test/tda/jdk28-thread-join.test.js).

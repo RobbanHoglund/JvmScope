@@ -1,0 +1,30 @@
+4414
+2026-11-29T12:00:00.001Z
+28-ea+26
+
+#1 "main" <java.lang.Thread@111a> WAITING cpuTime=12000000 2026-11-29T12:00:00.001Z
+    java.lang.Object.wait0(Native Method)
+    java.lang.Object.wait(Unknown Source)
+    - waiting on <java.lang.Thread@222b>
+    java.lang.Thread.join(Unknown Source)
+    demo.Payment.main(Payment.java:12)
+
+#23 "payment-worker" <java.lang.Thread@222b> WAITING cpuTime=5000000 2026-11-29T12:00:00.001Z
+    java.lang.Object.wait0(Native Method)
+    java.lang.Object.wait(Unknown Source)
+    - waiting on <java.lang.VirtualThread@333c>
+    java.lang.Thread.join(Unknown Source)
+    demo.Payment.run(Payment.java:24)
+
+#24 "payment-worker" <java.lang.Thread@444d> RUNNABLE cpuTime=9000000 2026-11-29T12:00:00.001Z
+    demo.Payment.run(Payment.java:24)
+
+#25 "database-worker" virtual <java.lang.VirtualThread@333c> WAITING cpuTime=-1 2026-11-29T12:00:00.001Z
+    java.util.concurrent.locks.LockSupport.park(Unknown Source)
+    demo.Payment.readDatabase(Payment.java:33)
+
+#26 "ordinary-object-wait" <java.lang.Thread@555e> WAITING cpuTime=500000 2026-11-29T12:00:00.001Z
+    java.lang.Object.wait0(Native Method)
+    java.lang.Object.wait(Unknown Source)
+    - waiting on <java.lang.Thread@222b>
+    demo.Other.waitForSignal(Other.java:7)
