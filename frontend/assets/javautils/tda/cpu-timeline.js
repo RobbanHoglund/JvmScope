@@ -61,6 +61,7 @@ function timelineSeriesSummary(threadSeries, intervalEndIndexes) {
         seriesKey: text(threadSeries?.seriesKey),
         name,
         measured,
+        occurrences,
         sampleCount: measured.length,
         maximumRatePercent,
         averageRatePercent,
@@ -68,6 +69,7 @@ function timelineSeriesSummary(threadSeries, intervalEndIndexes) {
 }
 
 function enrichTimelineSeries(summary) {
+    const observationTimes = new Map(summary.occurrences.map(occurrence => [occurrence.dumpIndex, occurrence.thread.observationTime]));
     const points = summary.measured.map((occurrence) => {
         const thread = occurrence.thread;
         return {
@@ -80,6 +82,10 @@ function enrichTimelineSeries(summary) {
             intervalQuality: text(thread.cpuIntervalQuality),
             intervalUncertaintyMs: finiteNumber(thread.cpuIntervalUncertaintyMs),
             rateBasis: text(thread.cpuRateBasis),
+            ...(thread.cpuRateBasis === 'thread-observation' ? {
+                fromObservationTime: observationTimes.get(occurrence.dumpIndex - 1),
+                toObservationTime: thread.observationTime,
+            } : {}),
             intervalReason: text(thread.cpuIntervalReason),
             state: text(thread.javaState) || 'UNKNOWN',
             topFrame: text(thread.topFrame),

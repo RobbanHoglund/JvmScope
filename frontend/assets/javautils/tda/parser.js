@@ -6,7 +6,7 @@ import { allocationCounterBounds } from './allocation-metrics.js';
  * parser behavior can be characterized with Node's built-in test runner.
  */
 
-import { MODERN_THREAD_HEADER, parseModernLockLine, readJsonThreadDump, resolveJsonCarriers } from './dump-to-file.js';
+import { parseFileThreadHeader, parseModernLockLine, readJsonThreadDump, resolveJsonCarriers } from './dump-to-file.js';
 import { assignThreadSourceKeys } from './identity.js';
 import { parseSnapshotTimestamp } from './time-quality.js';
 import { classicRuntimeInfo, fileRuntimeInfo } from './runtime-info.js';
@@ -339,13 +339,8 @@ function toHeaderResult(match, format, rawHeaderLine) {
  * mistaken for threads.
  */
 export function parseThreadHeader(rawHeaderLine) {
-    const modern = rawHeaderLine.match(MODERN_THREAD_HEADER)?.groups;
-    if (modern) return {
-        format: 'hotspot-file-text', rawHeaderLine, threadName: modern.threadName,
-        jvmId: modern.jvmId, isVirtualThread: Boolean(modern.virtual),
-        javaState: modern.state || null, observationTime: modern.time || null,
-        extraHeaderFields: {},
-    };
+    const modern = parseFileThreadHeader(rawHeaderLine);
+    if (modern) return modern;
     const namedHeader = splitThreadHeader(rawHeaderLine);
     if (!namedHeader) return null;
     const headerFields = `"thread" ${namedHeader.rest}`;
@@ -419,6 +414,9 @@ export function parseThreadDump(text, { snapshotIndex = 0, diagnostics = null, s
             const thread = parseThreadDump(record.analysisText, { snapshotIndex })[0];
             thread.format = 'hotspot-file-json';
             thread.threadName = record.value.name;
+            thread.threadObj = record.threadObj;
+            thread.cpuTimeNs = record.cpuTimeNs;
+            thread.cpuMs = record.cpuTimeNs == null ? null : Number(record.cpuTimeNs) / 1_000_000;
             thread.isVirtualThread = record.value.virtual ?? null;
             thread.carrierThreadId = record.carrierThreadId;
             thread.observationTime = typeof record.value.time === 'string' ? record.value.time : null;
@@ -476,7 +474,10 @@ export function parseThreadDump(text, { snapshotIndex = 0, diagnostics = null, s
                 daemon: header.daemon,
                 prio: header.prio != null ? Number(header.prio) : null,
                 osPrio: header.osPrio != null ? Number(header.osPrio) : null,
-                cpuMs: cpu == null ? null : (header.cpuUnit === 's' ? cpu * 1000 : cpu),
+                cpuTimeNs: header.cpuTimeNs ?? null,
+                cpuMs: header.cpuTimeNs != null ? Number(header.cpuTimeNs) / 1_000_000
+                    : cpu == null ? null : (header.cpuUnit === 's' ? cpu * 1000 : cpu),
+                threadObj: header.threadObj ?? null,
                 elapsedS: elapsed == null ? null : (header.elapsedUnit === 'ms' ? elapsed / 1000 : elapsed),
                 elapsedResolutionMs: elapsed == null ? null
                     : (header.elapsedUnit === 'ms' ? 1 : 1000) * 10 ** -(String(header.elapsed).split('.')[1]?.length || 0),

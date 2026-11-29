@@ -8,6 +8,62 @@ const line = (message, tid = 'A', time = '12:00:00.000') => `javax.net.ssl|DEBUG
 const hello = () => line('Produced ClientHello handshake message');
 const parse = (...parts) => analyzeTlsLog(parts.join('\n')).interactions;
 
+test('JDK 27 TLS 1.2 client and server captures show both key exchanges at their original lines', () => {
+    for (const [role, expected] of [
+        ['client', [['ECDH ServerKeyExchange', 'Consumed', 135], ['ECDHE ClientKeyExchange', 'Produced', 171]]],
+        ['server', [['ECDH ServerKeyExchange', 'Produced', 162], ['ECDHE ClientKeyExchange', 'Consumed', 198]]],
+    ]) {
+        const text = readFileSync(new URL(`./fixtures/runtime/jdk27-tlsv1.2-success-${role}.txt`, import.meta.url), 'utf8');
+        const [interaction] = parse(text);
+        assert.equal(interaction.outcome, 'success');
+        const events = tlsObservedSequence(interaction).filter(event => event.title.includes('KeyExchange'));
+        assert.deepEqual(events.map(event => [event.title, event.action, event.sourceLine]), expected);
+        for (const event of events) {
+            assert.equal(event.kind, 'handshake');
+            assert.equal(interaction.rawLines[event.rawIndex], text.split(/\r?\n/)[event.sourceLine - 1]);
+        }
+    }
+});
+
+test('partial key exchange records preserve the observed algorithm and leave the outcome unknown', () => {
+    for (const title of ['DH ServerKeyExchange', 'DH ClientKeyExchange', 'ECDH ServerKeyExchange',
+        'ECDH ClientKeyExchange', 'ECDHE ClientKeyExchange', 'RSA ClientKeyExchange']) {
+        for (const [verb, action] of [['Produced', 'Produced'], ['Consuming', 'Consumed']]) {
+            const [interaction] = parse('app preamble', line(`${verb} ${title} handshake message (`));
+            assert.equal(interaction.outcome, 'unknown');
+            assert.equal(interaction.failureReason, null);
+            assert.equal(tlsDiagnosis(interaction), 'No final outcome captured');
+            const [event] = tlsObservedSequence(interaction);
+            assert.deepEqual([event.title, event.action, event.sourceLine], [title, action, 2]);
+        }
+    }
+});
+
+test('only an explicit missing server Certificate diagnostic supports the specific verdict', () => {
+    for (const algorithm of ['DH', 'ECDH']) {
+        const reason = `No X.509 credentials negotiated for ${algorithm} ServerKeyExchange: missing Certificate`;
+        for (const [records, sourceLine] of [
+            [[line(`Fatal (UNEXPECTED_MESSAGE): ${reason} (`)], 2],
+            [[line('Fatal (UNEXPECTED_MESSAGE): Handshake failed ('), `  "throwable": "javax.net.ssl.SSLProtocolException: (unexpected_message) ${reason}"`], 3],
+        ]) {
+            const [interaction] = parse(hello(), ...records, line('Sent fatal alert: unexpected_message'));
+            assert.equal(interaction.outcome, 'failure');
+            assert.equal(tlsDiagnosis(interaction), 'Missing server Certificate before ServerKeyExchange');
+            const event = tlsObservedSequence(interaction).find(entry => entry.title.includes(reason));
+            assert.equal(event.kind, 'failure');
+            assert.equal(event.sourceLine, sourceLine);
+            assert.ok(interaction.rawLines[event.rawIndex].includes(reason));
+            assert.ok(interaction.warningHighlights.includes(interaction.rawLines[event.rawIndex]));
+        }
+    }
+    for (const diagnostic of ['Fatal (UNEXPECTED_MESSAGE): Unexpected ServerKeyExchange handshake message.',
+        'Fatal (UNEXPECTED_MESSAGE): Unexpected ServerHelloDone handshake message.', 'Received fatal alert: unexpected_message']) {
+        const [interaction] = parse(hello(), line(diagnostic));
+        assert.equal(interaction.outcome, 'failure');
+        assert.equal(tlsDiagnosis(interaction), diagnostic);
+    }
+});
+
 test('structured alert events match the parser outcome, origin and exact evidence even in truncated captures', () => {
     for (const verb of ['Received', 'Produced']) {
         const [it] = parse(hello(), line(`${verb} alert message (`), '"Alert": {', '"level": "fatal",', '"description": "certificate_unknown"');

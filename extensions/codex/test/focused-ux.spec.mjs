@@ -36,10 +36,15 @@ test('zero measured CPU remains visible and a missing allocation rate is not inv
         // Synthetic presentation edge case, using a real focused MCP result.
         const r = await (await fetch('/data?case=assessmentThread')).json();
         const t = r._meta.jvmscopeThreadDetails.threads[0]; t.cpu.percent = 0;
+        t.context.cpuTimeNs = '9007199254740993';
+        t.cpu.basis = 'thread-observation';
+        t.cpu.intervalMs = 1200;
         t.baseline = { snapshotNumber: 1 };
         document.querySelector('iframe').contentWindow.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: r }, '*');
     });
     await expect(f.locator('.thread-rates strong')).toHaveText(['≈ 0%', 'Unavailable']);
+    await expect(f.locator('.thread-cumulative-cpu')).toHaveText('Cumulative CPU time: 9007199254740993 ns');
+    await expect(f.locator('.thread-interval')).toHaveText('Interval between thread observations: 1200 ms');
     await expect(f.locator('.focus-scope')).toContainText('one logical CPU');
     await expect(f.locator('.thread-metrics-note')).toHaveCount(0);
 });

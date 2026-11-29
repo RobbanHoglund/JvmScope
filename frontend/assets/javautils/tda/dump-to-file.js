@@ -1,8 +1,33 @@
-/** Adapters for HotSpot Thread.dump_to_file (JDK 21–27). No inferred metrics. */
-export const MODERN_THREAD_HEADER = /^#(?<jvmId>\d+)\s+"(?<threadName>.*)"(?:\s+(?<virtual>virtual))?(?:\s+(?<state>NEW|RUNNABLE|BLOCKED|WAITING|TIMED_WAITING|TERMINATED)\s+(?<time>\S+))?\s*$/;
+/** Adapters for HotSpot Thread.dump_to_file. No inferred metrics. */
+const FILE_THREAD_HEADER = /^#(?<jvmId>\d+)\s+"(?<threadName>[^\r\n]*)"(?:\s+(?<virtual>virtual))?(?:\s+<(?<threadObj>[^\s<>]+@[0-9a-fA-F]+)>)?(?:\s+(?<state>NEW|RUNNABLE|BLOCKED|WAITING|TIMED_WAITING|TERMINATED)(?:\s+cpuTime=(?<cpuTime>-?\d+))?\s+(?<time>\S+))?\s*$/;
 const isThreadId = value => (typeof value === 'string' && /^\d+$/.test(value))
     || (Number.isSafeInteger(value) && value >= 0);
 const OBJECT_ID = /^(?<lockType>[^\s<>]+)@[0-9a-fA-F]+$/;
+
+// OpenJDK writes Java longs as strings in JSON v1, and also in v2 outside
+// JavaScript's safe integer range. Keep exact ns as serializable decimal text.
+export function cpuNanoseconds(value) {
+    if (Number.isSafeInteger(value) && value >= 0) return String(value);
+    if (typeof value !== 'string' || !/^(?:0|[1-9]\d{0,18})$/.test(value)) return null;
+    return value.length < 19 || value <= '9223372036854775807' ? value : null;
+}
+
+export function parseFileThreadHeader(line) {
+    const fields = line.match(FILE_THREAD_HEADER)?.groups;
+    if (!fields) return null;
+    if (fields.threadObj || fields.cpuTime != null) {
+        // Older text headers print literal quotes and backslashes. Only the
+        // newer header uses JSON string escaping.
+        try { fields.threadName = JSON.parse('"' + fields.threadName + '"'); }
+        catch { return null; }
+    }
+    return {
+        format: 'hotspot-file-text', rawHeaderLine: line, threadName: fields.threadName,
+        jvmId: fields.jvmId, isVirtualThread: Boolean(fields.virtual), threadObj: fields.threadObj ?? null,
+        cpuTimeNs: cpuNanoseconds(fields.cpuTime), javaState: fields.state ?? null,
+        observationTime: fields.time ?? null, extraHeaderFields: {},
+    };
+}
 
 // File dumps sample threads separately. Several virtual threads may therefore
 // report the same carrier at different observation times; retain every relation.
@@ -144,7 +169,11 @@ export function readJsonThreadDump(source) {
                     || monitor.depth < 0 || monitor.depth >= value.stack.length) { skipped++; continue; }
                 for (const identity of monitor.locks) addLock('locked', identity);
             }
-            threads.push({ value, carrierThreadId, analysisText: analysisLines.join('\n'), ...range,
+            const cpuTimeNs = cpuNanoseconds(value.cpuTime);
+            const threadObj = typeof value.threadObj === 'string' && OBJECT_ID.test(value.threadObj) ? value.threadObj : null;
+            if (value.cpuTime != null && cpuTimeNs == null) skipped++;
+            if (value.threadObj != null && threadObj == null) skipped++;
+            threads.push({ value, carrierThreadId, threadObj, cpuTimeNs, analysisText: analysisLines.join('\n'), ...range,
                 rawBlock: range ? lines.slice(range.startLine - 1, range.endLine) : [] });
         }
     }

@@ -97,6 +97,7 @@ export function buildThreadDetailsViewModel(thread = {}, { snapshot = null, snap
         { label: 'Java state', value: detailValue ? `${stateValue} · ${detailValue}` : stateValue },
         { label: 'JVM ID', value: hasValue(thread.jvmId) ? `#${thread.jvmId}` : '—' },
         { label: 'Native ID', value: hasValue(thread.nid) ? String(thread.nid) : '—' },
+        ...(thread.threadObj ? [{ label: 'Thread object', value: thread.threadObj }] : []),
         { label: 'Locks observed', value: locksHeldValue, description: describeLockCoverage(thread) },
         ...(thread.isVirtualThread != null ? [{ label: 'Thread kind', value: thread.isVirtualThread ? 'Virtual' : 'Platform' }] : []),
         { label: 'Deadlock', value: thread.isDeadlocked ? 'Confirmed' : 'Not confirmed by source',
@@ -149,7 +150,9 @@ export function buildThreadDetailsViewModel(thread = {}, { snapshot = null, snap
         ...(hasValue(thread.stateText) && String(thread.stateText).trim().toUpperCase() !== stateValue.toUpperCase()
             ? [{ label: 'JVM status', value: String(thread.stateText) }] : []),
         { label: 'Daemon', value: typeof thread.daemon === 'boolean' ? (thread.daemon ? 'Yes' : 'No') : '—' },
-        { label: 'CPU total', value: formatMetric(thread.cpuMs, 'ms') },
+        { label: 'CPU total', value: thread.cpuTimeNs != null
+            ? `${formatMetric(thread.cpuMs, 'ms')} (${thread.cpuTimeNs} ns)`
+            : (thread.threadObj && thread.cpuMs == null ? 'Unavailable' : formatMetric(thread.cpuMs, 'ms')) },
         { label: 'CPU delta', value: formatMetric(thread.cpuDeltaMs, 'ms') },
         {
             label: 'CPU rate',

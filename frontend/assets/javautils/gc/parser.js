@@ -57,9 +57,28 @@ export function parseGcLog(input) {
     const events=[], signals=[], warnings=[], sessions=[];
     let session, lastTime=null, legacyBlock=null, format='unknown', gcLike=0;
     const pending = new Map();
-    const newSession=()=>{session={id:sessions.length,collector:'Unknown',clock:'unknown',version:null};sessions.push(session);lastTime=null;pending.clear();};
+    function newSession() {
+        session = {
+            id: sessions.length, collector: 'Unknown', clock: 'unknown', version: null,
+            runtimeVersion: null, runtimeVersionLine: null, shenandoahMode: null, shenandoahModeLine: null,
+        };
+        sessions.push(session);
+        lastTime = null;
+        pending.clear();
+    }
     newSession();
     const note=text=>{if(!warnings.includes(text)) warnings.push(text);};
+    function startSegment() {
+        if (events.at(-1)?.session === session.id) {
+            newSession();
+            note('Multiple JVM segments found. Select a segment to avoid combining unrelated timelines.');
+        }
+    }
+    function recordVersion(runtimeVersion, line) {
+        session.version = runtimeVersion.startsWith('1.8.') ? 8 : parseInt(runtimeVersion, 10);
+        session.runtimeVersion = runtimeVersion;
+        session.runtimeVersionLine = line;
+    }
     function emit(text, prefix, line, endLine=line, legacy=false, recordId=null) {
         const trimmed=text.replace(/\[Times:[^\]]*\]/g,'').trim();
         let duration=trimmed.match(durationPattern);
@@ -69,7 +88,9 @@ export function parseGcLog(input) {
             newSession();note('A clock reset was found. JVM segments are shown separately; no cross-restart rates are calculated.');
         }
         if (numeric(clock.time)) {lastTime=Math.max(lastTime??0,clock.time);session.clock=clock.clock;}
-        session.collector=family(text)||session.collector;
+        if (session.collector === 'Unknown' && (legacy || recordId !== null)) {
+            session.collector = family(text) || 'Unknown';
+        }
         const idMatch=text.match(/^GC\((\d+)\)\s*/);
         const label=trimmed.replace(/^GC\(\d+\)\s*/,'');
         if (!kind) return;
@@ -103,19 +124,28 @@ export function parseGcLog(input) {
         // they are not part of the preceding completed collection.
         if (/^Heap\s*$/.test(raw)) { flushLegacy(); continue; }
         if(events.length>=MAX_GC_EVENTS) {note('Event limit reached (200,000). Analysis is partial; split the log to inspect the remainder.');break;}
-        const version=raw.match(/Version:\s*(\d+)[.+_-]/)||raw.match(/\(1\.(8)\.\d+_/);
-        if(version) session.version=Number(version[1]);
-        if(/\bUsing (?:G1|Serial|Parallel|Shenandoah|The Z Garbage Collector|ZGC|Concurrent Mark Sweep)\b/.test(raw)) {
-            flushLegacy();
-            if(events.some(e=>e.session===session.id)) {newSession();note('Multiple JVM segments found. Select a segment to avoid combining unrelated timelines.');}
-            session.collector=family(raw)||'Unknown';
-        }
         const unified=raw.match(/^((?:\[[^\]]+\]\s*)+)(?:GC\((\d+)\)\s*)?(.*)$/);
         const looksUnified=unified && /\[\s*gc(?:,|\s*\])/.test(unified[1]);
         const legacy=raw.match(/^(.*?)\[(GC pause|Full GC|GC(?:\s|\[)|CMS-(?:initial-mark|concurrent-)|GC concurrent-)(.*)$/);
         if(looksUnified) {
             flushLegacy();format=format==='legacy'?'mixed':'unified';
             const [,prefix,gcId,body]=unified;
+            if (gcId === undefined) {
+                const isInit = /\[\s*gc,init\s*\]/.test(prefix);
+                const version = isInit && body.match(/^Version:\s*(\d[0-9A-Za-z.+_-]*)(?=\s|$)/);
+                const collectorStart = /^Using (?:G1|Serial|Parallel|Shenandoah|The Z Garbage Collector|ZGC|Concurrent Mark Sweep)\b/.test(body);
+                // Some collectors emit their Version record before the Using banner.
+                if (version || collectorStart) startSegment();
+                if (version) recordVersion(version[1], line);
+                if (collectorStart) session.collector = family(body) || 'Unknown';
+                if (isInit && session.collector === 'Shenandoah') {
+                    const mode = body.match(/^Mode:\s*(?:Snapshot-At-The-Beginning \(SATB\)|(satb|generational|passive))\s*$/i);
+                    if (mode) {
+                        session.shenandoahMode = mode[1]?.toLowerCase() || 'satb';
+                        session.shenandoahModeLine = line;
+                    }
+                }
+            }
             if(gcId!==undefined) gcLike++;
             if(/\[\s*gc,stats\s*\]/.test(prefix)) continue;
             // Start records have no duration and must never count as another pause.
@@ -124,6 +154,13 @@ export function parseGcLog(input) {
             }
             // The GC id is stored separately so classification sees the event name.
             emit(body,prefix,line,line,false,gcId===undefined?null:Number(gcId));
+        } else if (/\bVM\b/.test(raw) && /\(1\.8\./.test(raw)) {
+            const runtime = raw.match(/\((1\.8\.\d+_[\w.+-]+)\)/);
+            if (runtime) {
+                flushLegacy();
+                startSegment();
+                recordVersion(runtime[1], line);
+            }
         } else if(legacy && !/^\s*\[/.test(raw)) {
             if(legacyBlock && /concurrent-/.test(legacy[2]+legacy[3]) && [...legacyBlock.text].reduce((n,c)=>n+(c==='['?1:c===']'?-1:0),1)>0) {
                 legacyBlock.text+='\n'+raw;legacyBlock.endLine=line;continue;

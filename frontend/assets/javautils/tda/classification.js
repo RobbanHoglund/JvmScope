@@ -153,6 +153,7 @@ function finiteNumber(value) {
 }
 
 function basisLabel(basis) {
+    if (basis === 'thread-observation') return 'thread observation timestamps';
     if (basis === 'snapshot-time') return 'snapshot timestamps';
     if (basis === 'thread-elapsed') return 'thread elapsed counters';
     return 'an unavailable interval source';

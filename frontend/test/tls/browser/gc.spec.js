@@ -6,6 +6,10 @@ test('GC analyzer loads real samples through production routes and keeps evidenc
     for(const [id,name] of [['g1','G1'],['legacy','Parallel'],['zgc','ZGC'],['shenandoah','Shenandoah'],['serial','Serial'],['parallel','Parallel'],['cms','CMS']]){
         await page.locator('#gcExample').selectOption(id);await page.locator('#gcSample').click();
         await expect(page.locator('#gcMetadata')).toContainText(name);
+        if (id === 'shenandoah') {
+            await expect(page.locator('#gcMetadata')).toContainText('Mode satb (line 16)');
+            await expect(page.locator('#gcMetadata')).toContainText('Java 17.0.20.1+1-LTS (line 6)');
+        }
         await expect(page.locator('#gcTimeline .gc-mark').first()).toBeVisible();
         await expect(page.locator('#gcError')).toBeHidden();
     }

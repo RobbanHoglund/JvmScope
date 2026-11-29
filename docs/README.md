@@ -6,6 +6,8 @@ collection commands and interpretation while using each analyzer.
 
 ## Current guides
 
+- [JvmScope Evolve](JVMSCOPE-EVOLVE-JDK28.md) — implementation brief, input files, expected results and capture commands.
+
 - [VS Code user guide](VSCODE-USAGE.md): captures, sidebar navigation, AI assistance, privacy and troubleshooting.
 - [VS Code integration](VSCODE.md): architecture, verification and Marketplace releases.
 - [Examples](EXAMPLES.md): named scenarios, controlled-capture provenance and regeneration.

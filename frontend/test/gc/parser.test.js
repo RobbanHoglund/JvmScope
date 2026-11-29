@@ -61,9 +61,67 @@ test('legacy G1 multiline heap and decimal-comma durations are preserved',()=>{
     const p=parse('0.500: [GC pause (G1 Evacuation Pause) (young), 0,012 secs]', '   [Parallel Time: 4.0 ms, GC Workers: 2]', '   [Eden: 20.0M(20.0M)->0.0B(18.0M) Survivors: 1.0M->2.0M Heap: 25.0M(32.0M)->6.0M(32.0M)]',' [Times: user=0.03 sys=0.00, real=0.01 secs]');
     assert.equal(p.events[0].durationMs,12);assert.equal(p.events[0].heap.after,6*1048576);assert.equal(p.events[0].endLine,4);
 });
+const shenandoahFixtures = new URL('./fixtures/jdk28-shenandoah/', import.meta.url);
+
+test('Shenandoah modes and runtime builds come from exact lines in real HotSpot logs', () => {
+    const provenance = JSON.parse(readFileSync(new URL('provenance.json', shenandoahFixtures)));
+    for (const entry of provenance.cases) {
+        const bytes = readFileSync(new URL(entry.file, shenandoahFixtures));
+        assert.equal(createHash('sha256').update(bytes).digest('hex'), entry.sha256);
+        const text = bytes.toString();
+        const lines = text.trimEnd().split('\n');
+        const parsed = parseGcLog(text);
+        const [session] = parsed.sessions;
+        assert.equal(lines.length, entry.lines);
+        assert.equal(parsed.sessions.length, 1);
+        assert.equal(session.collector, 'Shenandoah');
+        assert.equal(session.version, 28);
+        assert.equal(session.runtimeVersion, '28-beta+26-ea');
+        assert.match(lines[session.runtimeVersionLine - 1], /Version: 28-beta\+26-ea/);
+        assert.equal(session.shenandoahMode, entry.mode);
+        assert.ok(lines[session.shenandoahModeLine - 1].endsWith('Mode: ' + entry.mode));
+        assert.ok(parsed.events.some(event => event.kind === 'concurrent'));
+        assert.ok(analyzeGc(parsed).stats.pauses > 0);
+    }
+    const legacy = readFileSync(new URL('java17-shenandoah.log', fixtureDir), 'utf8');
+    const [older] = parseGcLog(legacy).sessions;
+    assert.equal(older.runtimeVersion, '17.0.20.1+1-LTS');
+    assert.equal(older.runtimeVersionLine, 6);
+    assert.equal(older.shenandoahMode, 'satb');
+    assert.equal(older.shenandoahModeLine, 16);
+});
+
+test('Shenandoah mode is unknown without a recorded initialization mode', () => {
+    const parsed = parse(line(.001, 'Using Shenandoah'), line(.002, 'Version: 28-beta+26-ea (release)', 'gc,init'),
+        line(.003, 'Mode: generational', 'gc,stats'), line(.004, 'GC(0) Pause Init Mark (Young) 0.01ms'));
+    const [session] = parsed.sessions;
+    assert.equal(session.runtimeVersion, '28-beta+26-ea');
+    assert.equal(session.shenandoahMode, null);
+    assert.equal(session.shenandoahModeLine, null);
+});
+
+test('segment boundaries isolate builds and modes when an initialization header precedes the collector banner', () => {
+    const satb = readFileSync(new URL('satb.txt', shenandoahFixtures), 'utf8').trimEnd();
+    const second = [line(.01, 'Version: 27+35 (release)', 'gc,init'), line(.02, 'Using The Z Garbage Collector'),
+        line(.025, 'Mode: generational', 'gc,init'), pause(.1, 2)];
+    const partial = [line(.01, 'Using Shenandoah'), pause(.2, 1)];
+    const p = parse(satb, ...second, ...partial);
+    assert.deepEqual(p.sessions.map(s => [s.collector, s.runtimeVersion, s.shenandoahMode]), [
+        ['Shenandoah', '28-beta+26-ea', 'satb'], ['ZGC', '27+35', null], ['Shenandoah', null, null],
+    ]);
+    const [first, next, last] = p.sessions;
+    assert.equal(next.runtimeVersionLine, satb.split('\n').length + 1);
+    assert.equal(next.shenandoahModeLine, null);
+    assert.equal(last.runtimeVersionLine, null);
+    assert.equal(last.shenandoahModeLine, null);
+    assert.ok(first.shenandoahModeLine < next.runtimeVersionLine);
+});
+
 test('HotSpot VM 25 in a Java 8 banner is not Java 25',()=>{
     const p=parse('OpenJDK 64-Bit Server VM (25.504-b01) for linux JRE (Zulu) (1.8.0_504-b01)','0.100: [GC (Allocation Failure) [PSYoungGen: 10K->2K(20K)] 10K->2K(40K), 0.001 secs]');
     assert.equal(p.sessions[0].version,8);
+    assert.equal(p.sessions[0].runtimeVersion, '1.8.0_504-b01');
+    assert.equal(p.sessions[0].runtimeVersionLine, 1);
 });
 test('separate JVM starts retain independent identities and metrics',()=>{
     const p=parse(line(.001,'Using G1'),pause(50,100),line(.001,'Using Serial'),pause(1,2));

@@ -1,4 +1,4 @@
-import { classifyTlsFailureEvidence, readTlsAlert, isTlsCorrelationAmbiguous } from './tls-core.js';
+import { classifyTlsFailureEvidence, readTlsAlert, isTlsCorrelationAmbiguous, TLS_KEY_EXCHANGE_MESSAGE } from './tls-core.js';
 import { explainIssueText } from './tls-explanations.js';
 
 const MESSAGE = /^(Produced|Consuming)\s+(?:(client|server)\s+)?(ClientHello|ServerHello|HelloRetryRequest|EncryptedExtensions|CertificateRequest|CertificateVerify|Certificate|Finished|NewSessionTicket|KeyUpdate|ClientKeyExchange|ServerKeyExchange|ServerHelloDone|EndOfEarlyData)\b/i;
@@ -20,7 +20,7 @@ export function tlsObservedSequence(interaction) {
                 tsRaw: record.tsRaw, postHandshake: completed,
             });
         };
-        const match = record.message.match(MESSAGE);
+        const match = record.message.match(MESSAGE) || record.message.match(TLS_KEY_EXCHANGE_MESSAGE);
         if (match) {
             const action = match[1].toLowerCase() === 'produced' ? 'Produced' : 'Consumed';
             add([match[2], match[3]].filter(Boolean).join(' '), action, 'handshake');

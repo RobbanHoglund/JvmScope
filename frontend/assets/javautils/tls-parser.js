@@ -5,6 +5,8 @@ import {
     resolveTlsPeerHost,
     summarizeTlsTransportFailure,
     TLS_FAILURE_HIGHLIGHT,
+    TLS_KEY_EXCHANGE_MESSAGE,
+    MISSING_SERVER_CERTIFICATE_DIAGNOSTIC,
     readTlsAlert,
     isTlsCorrelationAmbiguous,
 } from './tls-core.js';
@@ -136,7 +138,8 @@ class Interaction {
             this.initiatedByPeer ||
             this.sawHandshakeFinished ||
             this.sawCertRequest ||
-            this.failureReason || this.failureEvidence.some(evidence => evidence.key === 'socket_timeout')
+            this.failureReason || this.failureEvidence.some(evidence => evidence.key === 'socket_timeout') ||
+            this.observedRecords.some(record => TLS_KEY_EXCHANGE_MESSAGE.test(record.message))
         );
     }
 	
@@ -299,7 +302,7 @@ class Interaction {
 		this.captureProducedClientCertificateSubject(pl?.msg || line);
 		
         // highlights
-        if ((pl || this._failureDetails) && TLS_FAILURE_HIGHLIGHT.test(line)) {
+        if ((pl || this._failureDetails) && (TLS_FAILURE_HIGHLIGHT.test(line) || MISSING_SERVER_CERTIFICATE_DIAGNOSTIC.test(text))) {
             this.warningHighlights.push(line);
         }
 

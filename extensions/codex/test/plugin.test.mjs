@@ -440,7 +440,31 @@ test('TLS outcome and selected TLS version match the engine, with exact fatal-al
     const range = i.evidence.items.find(e => /fatal/i.test(e.message));
     assert.ok(range);
     const evidence = await call('read_capture_lines', { path: filename, sha256: result.sources[0].sha256, startLine: range.startLine, endLine: range.endLine });
-    assert.ok(evidence.lines.some(l => /fatal/i.test(l.text)));
+    assert.ok(evidence.lines[0].text.includes(range.message));
+});
+
+test('TLS 1.2 key exchange and nested JSSE diagnostics cite the exact physical source lines', async () => {
+    const capture = path.join(repo, 'frontend/test/tls/fixtures/runtime/jdk27-tlsv1.2-success-client.txt');
+    const successful = await call('analyze_tls_log', { path: capture });
+    const interaction = successful.interactions.items[0];
+    assert.equal(interaction.outcome, 'success');
+    const keyExchanges = interaction.evidence.items.filter(e => e.message.includes('KeyExchange handshake message'));
+    assert.deepEqual(keyExchanges.map(e => e.startLine), [135, 171]);
+    for (const e of keyExchanges) {
+        const result = await call('read_capture_lines', { path: capture, sha256: successful.sources[0].sha256,
+            startLine: e.startLine, endLine: e.startLine });
+        assert.ok(result.lines[0].text.endsWith(e.message));
+    }
+    const filename = path.join(temporary, 'jsse-diagnostic.txt');
+    const prefix = 'javax.net.ssl|DEBUG|1|client|2026-11-01 12:00:00.000 UTC|Handshake.java:1|';
+    const diagnostic = 'No X.509 credentials negotiated for DH ServerKeyExchange: missing Certificate';
+    const lines = ['preamble', prefix + 'Produced ClientHello handshake message', prefix + 'Fatal (UNEXPECTED_MESSAGE): Handshake failed (',
+        `  "throwable": "javax.net.ssl.SSLProtocolException: (unexpected_message) ${diagnostic}"`, ')'];
+    await writeFile(filename, lines.join('\n'));
+    const failed = (await call('analyze_tls_log', { path: filename })).interactions.items[0];
+    assert.deepEqual([failed.startLine, failed.endLine], [2, 5]);
+    const explicit = failed.evidence.items.find(e => e.message.includes(diagnostic));
+    assert.deepEqual([explicit.startLine, explicit.endLine], [4, 4]);
 });
 
 test('GC statistics and findings match the existing engine for every bundled collector', async () => {

@@ -6,6 +6,33 @@ import { comparisonSummary } from '../src/thread-metrics.mjs';
 import { fileURLToPath } from 'node:url';
 const fixture = name => fileURLToPath(new URL(`../../../frontend/test/tda/fixtures/${name}`, import.meta.url));
 
+test('file dump measurements retain the reported counters, thread identity and observation interval', async () => {
+    const capture = await readCapture(fileURLToPath(new URL('../../../testdata/thread-dumps/jdk28-file-cpu-sequence.txt', import.meta.url)));
+    const { snapshots } = analyzeThreads([capture]);
+    const first = snapshots.items[0].measurements.threads.items.find(t => t.name === 'example-cpu-worker');
+    const second = comparisonSummary(snapshots.items[1]).measurements.threads.items.find(t => t.name === first.name);
+    const lines = capture.text.split(/\r?\n/);
+    assert.equal(first.cpu.percent, null);
+    assert.equal(second.cpu.basis, 'thread-observation');
+    for (const endpoint of [first.current, second.baseline, second.current]) {
+        const header = lines[endpoint.range.startLine - 1];
+        assert.equal(endpoint.format, 'hotspot-file-text');
+        assert.equal(endpoint.cpuTimeNs, header.match(/cpuTime=(\d+)/)[1]);
+        assert.equal(endpoint.cpuMs, Number(endpoint.cpuTimeNs) / 1e6);
+        assert.equal(endpoint.threadObj, header.match(/<([^>]+)>/)[1]);
+        assert.equal(endpoint.observationTime, header.split(' ').at(-1));
+    }
+    assert.equal(second.baseline.cpuTimeNs, first.current.cpuTimeNs);
+    assert.ok(second.cpu.percent > 0);
+    const json = await readCapture(fixture('runtime/jdk28-dump-to-file.json'));
+    const inventory = analyzeThreads([json]).snapshots.items[0].threadInventory.items;
+    const virtual = inventory.find(t => t.name === 'example-"quoted"-virtual');
+    assert.equal(virtual.format, 'hotspot-file-json');
+    assert.ok(virtual.threadObj);
+    assert.equal(virtual.cpuTimeNs, null);
+    assert.equal(virtual.cpuMs, null);
+});
+
 test('real series preserves allocation bounds and binds both endpoints to physical source ranges', async () => {
     const capture = await readCapture(fileURLToPath(new URL('../../../testdata/thread-dumps/real-java-all-3-snapshots.txt', import.meta.url)));
     const report = analyzeThreads([capture]);

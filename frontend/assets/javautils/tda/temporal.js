@@ -1,6 +1,7 @@
 /** Pure cross-snapshot metric analysis. This module has no DOM or D3 dependencies. */
 
 import { ELAPSED_REGRESSION_REASON, threadComparisonInterval } from './time-quality.js';
+import { cpuNanoseconds } from './dump-to-file.js';
 
 function finiteNumber(value) {
     if (value == null || value === '') return null;
@@ -12,6 +13,17 @@ function intervalBetween(previousOccurrence, currentOccurrence, dumpsByIndex) {
     const previousDump = dumpsByIndex.get(previousOccurrence.dumpIndex);
     const currentDump = dumpsByIndex.get(currentOccurrence.dumpIndex);
     return threadComparisonInterval(previousDump, currentDump, previousOccurrence.thread, currentOccurrence.thread);
+}
+
+function cpuCounterDeltaMs(previous, current) {
+    const before = cpuNanoseconds(previous.cpuTimeNs);
+    const after = cpuNanoseconds(current.cpuTimeNs);
+    if (before != null && after != null) {
+        return Number(BigInt(after) - BigInt(before)) / 1_000_000;
+    }
+    const previousMs = finiteNumber(previous.cpuMs);
+    const currentMs = finiteNumber(current.cpuMs);
+    return previousMs == null || currentMs == null ? null : currentMs - previousMs;
 }
 
 function initializeThread(thread, status = 'first-occurrence') {
@@ -93,6 +105,15 @@ export function annotateCpuRates(dumps, series) {
                 continue;
             }
 
+            if (previous.thread.cpuTimeNs != null || thread.cpuTimeNs != null) {
+                const before = dumpsByIndex.get(previous.dumpIndex)?.processId;
+                const after = dumpsByIndex.get(current.dumpIndex)?.processId;
+                if (before == null || after == null || !/^\d+$/.test(before) || String(before) !== String(after)) {
+                    initializeThread(thread, 'identity-unavailable');
+                    continue;
+                }
+            }
+
             const interval = intervalBetween(previous, current, dumpsByIndex);
             // Also defend this shared model when called with externally correlated data.
             if (interval.continuity === 'conflicting') {
@@ -102,20 +123,18 @@ export function annotateCpuRates(dumps, series) {
                 continue;
             }
 
-            const previousCpuMs = finiteNumber(previous.thread?.cpuMs);
-            const currentCpuMs = finiteNumber(thread?.cpuMs);
-            if (previousCpuMs == null || currentCpuMs == null) {
+            const cpuDeltaMs = cpuCounterDeltaMs(previous.thread, thread);
+            if (cpuDeltaMs == null) {
                 thread.cpuDeltaMs = null;
                 thread.cpuIntervalMs = null;
                 thread.cpuRatePercent = null;
                 thread.cpuRateBasis = 'unavailable';
                 thread.cpuDeltaStatus = 'counter-missing';
                 diagnostics.countersMissing += 1;
-            } else if (currentCpuMs < previousCpuMs) {
+            } else if (cpuDeltaMs < 0) {
                 thread.cpuDeltaStatus = 'counter-reset';
                 diagnostics.countersReset += 1;
             } else {
-                const cpuDeltaMs = currentCpuMs - previousCpuMs;
                 thread.cpuDeltaMs = cpuDeltaMs;
                 thread.cpuDeltaStatus = 'computed';
                 diagnostics.deltasComputed += 1;

@@ -31,7 +31,10 @@ function compareSeriesIdentity(current, previous) {
         else conflicting.push(field);
     }
 
-    const hasPartialConflict = equal.length > 0 && conflicting.length > 0;
+    // The class and identity hash can corroborate a JVM thread identifier.
+    // Identity hashes can collide, so never use them alone to propose a match.
+    const objectsDiffer = current.threadObj && previous.threadObj && current.threadObj !== previous.threadObj;
+    const hasPartialConflict = equal.length > 0 && (conflicting.length > 0 || objectsDiffer);
     if (hasPartialConflict) return { matched: false, hasPartialConflict: true, reason: null };
 
     const strongest = equal.find((field) =>

@@ -140,6 +140,17 @@ export function snapshotWallClockInterval(previousDump, currentDump) {
 
 export const ELAPSED_REGRESSION_REASON = 'Thread elapsed counter decreased beyond its printed resolution. Thread continuity is uncertain; CPU and allocation comparisons are unavailable.';
 
+// File dumps visit threads one at a time. The timestamp on the thread record
+// measures that observation more closely than the start time of the whole dump.
+function fileObservationTime(raw) {
+    const stamp = parseSnapshotTimestamp(raw);
+    if (stamp.status !== 'valid' || stamp.timezoneKind === 'unspecified') return null;
+    const fraction = stamp.raw.match(TIMESTAMP_COMPONENTS).groups.fraction || '';
+    return { epochMs: stamp.epochMs,
+        subMillisecondNs: Number(fraction.padEnd(9, '0').slice(3, 9)),
+        resolutionMs: 10 ** (3 - Math.min(fraction.length, 9)) };
+}
+
 /** Missing/rounded counters are different from evidence against thread continuity. */
 export function threadElapsedComparison(previousThread, currentThread) {
     const previous = previousThread?.elapsedS;
@@ -162,6 +173,23 @@ export function threadComparisonInterval(previousDump, currentDump, previousThre
     if (elapsed.status === 'regressed') {
         return { intervalMs: null, basis: 'unavailable', quality: 'conflicting', uncertaintyMs: null,
             continuity: 'conflicting', reason: ELAPSED_REGRESSION_REASON };
+    }
+    if (previousThread?.cpuTimeNs != null && currentThread?.cpuTimeNs != null) {
+        const previous = fileObservationTime(previousThread.observationTime);
+        const current = fileObservationTime(currentThread.observationTime);
+        if (previous && current) {
+            const intervalMs = current.epochMs - previous.epochMs
+                + (current.subMillisecondNs - previous.subMillisecondNs) / 1_000_000;
+            if (intervalMs <= 0) return { intervalMs: null, basis: 'unavailable', quality: 'conflicting',
+                uncertaintyMs: null, reason: 'Thread observation timestamps are identical or out of order.' };
+            const uncertaintyMs = Math.max(previous.resolutionMs, current.resolutionMs);
+            return { intervalMs, basis: 'thread-observation', quality: uncertaintyMs / intervalMs > 0.1 ? 'estimated' : 'reliable',
+                uncertaintyMs, reason: 'Interval between the two timestamps recorded for this thread.' };
+        }
+        // A file start time is only a proxy for a missing observation time.
+        return { intervalMs: wall.intervalMs, basis: wall.intervalMs == null ? 'unavailable' : 'snapshot-time',
+            quality: wall.intervalMs == null ? 'unavailable' : 'estimated', uncertaintyMs: null,
+            reason: 'Comparable thread observation timestamps are unavailable. Dump start times only approximate this interval.' };
     }
     const elapsedMs = elapsed.status === 'ordered' ? elapsed.deltaMs : null;
     const elapsedUncertainty = elapsed.uncertaintyMs;
@@ -259,7 +287,7 @@ export function formatSnapshotTime(dump) {
     if (time.orderingStatus === 'first') {
         intervalLabel = 'First snapshot; no preceding interval';
     } else if (time.orderingStatus === 'ordered') {
-        intervalLabel = `${formatInterval(time.intervalFromPreviousMs)} since previous snapshot; eligible CPU rates use snapshot time`;
+        intervalLabel = `${formatInterval(time.intervalFromPreviousMs)} since previous snapshot (snapshot timestamps)`;
     } else if (time.orderingStatus === 'duplicate') {
         intervalLabel = 'Same timestamp as previous snapshot; per-thread elapsed fallback may be used';
     } else if (time.orderingStatus === 'reversed') {
