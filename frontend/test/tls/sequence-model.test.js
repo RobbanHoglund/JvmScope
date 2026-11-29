@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { analyzeTlsLog } from '../../assets/javautils/tls-parser.js';
+import { readTlsRecords } from '../../assets/javautils/tls-log-records.js';
 import { tlsObservedSequence, tlsDiagnosis, tlsCaptureCoverage, reconcileTlsSelection } from '../../assets/javautils/tls-sequence-model.js';
 
 const line = (message, tid = 'A', time = '12:00:00.000') => `javax.net.ssl|DEBUG|${tid}|worker|2026-09-08 ${time} UTC|Handshake.java:1|${message}`;
@@ -364,3 +365,32 @@ test('TLS version and resumption evidence are ordered, negotiated and direction-
     assert.deepEqual(rejected.map(i => i.outcome), ['unknown', 'failure']);
     assert.match(rejected[1].failureReason, /certificate validation failed/);
 });
+
+test('isolated TLS 1.2 exchange before TLS 1.3 preserves outcomes across JDKs and expanded logger records', () => {
+    const fixtures = [
+        ...[11, 17, 21, 25, 26].flatMap(major => ['client', 'server'].map(role => 'jdk' + major + '-tlsv1.3-success-' + role + '.txt')),
+        ...['client', 'server'].map(role => 'jdk27-tlsv1.3-success-expand-' + role + '.txt'),
+    ];
+    for (const filename of fixtures) {
+        const input = readFileSync(new URL('./fixtures/runtime/' + filename, import.meta.url), 'utf8');
+        const verb = filename.endsWith('client.txt') ? 'Produced' : 'Consuming';
+        const hello = readTlsRecords(input.split(/\r?\n/)).find(r => r.pl.msg.startsWith(verb + ' ClientHello'));
+        assert.ok(hello, filename);
+        const {tid, thread, tsRaw} = hello.pl;
+        const orphan = 'javax.net.ssl|DEBUG|' + tid + '|' + thread + '|' + tsRaw + '|Handshake.java:1|' + verb + ' ECDHE ClientKeyExchange handshake message';
+        const raw = orphan + '\n' + input;
+        const original = analyzeTlsLog(input).interactions[0];
+        const result = analyzeTlsLog(raw);
+        assert.equal(original.outcome, 'success', filename);
+        assert.deepEqual(result.interactions.map(i => i.outcome), ['unknown', 'success'], filename);
+        const [fragment, fresh] = result.interactions;
+        assert.equal(fresh.direction, original.direction, filename);
+        assert.equal(fresh.tlsVersion, 'TLSv1.3', filename);
+        assert.equal(fresh.orphanBoundaryEvidence.basis, 'tls13-encrypted-extensions', filename);
+        assert.equal(tlsObservedSequence(fragment)[0].sourceLine, 1);
+        for (const event of tlsObservedSequence(fresh)) {
+            assert.equal(fresh.rawLines[event.rawIndex], raw.split(/\r?\n/)[event.sourceLine - 1], filename);
+        }
+    }
+});
+
