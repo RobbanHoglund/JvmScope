@@ -180,3 +180,28 @@ test('all Java runtime fixtures preserve complete raw records and exact source s
         }
     }
 });
+
+test('a standalone TLS key exchange is preserved without poisoning the following complete ClientHello interaction', () => {
+    const raw = readFileSync(new URL('./fixtures/runtime/jdk27-tlsv1.2-success-client.txt', import.meta.url), 'utf8');
+    const helloLine = raw.split(/\r?\n/).find(l => l.includes('Produced ClientHello handshake message'));
+    const prefix = helloLine.split('|').slice(0, 6).join('|');
+    const orphan = prefix + '|Produced ECDHE ClientKeyExchange handshake message';
+    const text = orphan + '\n' + raw;
+    const [partial, complete] = parse(text);
+    assert.deepEqual([partial.outcome, complete.outcome], ['unknown', 'success']);
+    assert.equal(partial.correlationQuality, 'thread-based');
+    assert.equal(complete.correlationQuality, 'thread-based');
+    const [record] = tlsObservedSequence(partial);
+    assert.deepEqual([record.title, record.action, record.sourceLine], ['ECDHE ClientKeyExchange', 'Produced', 1]);
+    const events = tlsObservedSequence(complete).filter(event => event.title.includes('KeyExchange'));
+    assert.deepEqual(events.map(e => [e.title, e.action, e.sourceLine]), [
+        ['ECDH ServerKeyExchange', 'Consumed', 136], ['ECDHE ClientKeyExchange', 'Produced', 172],
+    ]);
+    for (const e of events) assert.equal(complete.rawLines[e.rawIndex], text.split(/\r?\n/)[e.sourceLine - 1]);
+
+    // Preserve the pre-existing conservative policy for an actual unfinished
+    // handshake sharing the same JVM thread ID with the next ClientHello.
+    const [unresolved, ambiguous] = parse(prefix + '|Produced ClientHello handshake message', raw);
+    assert.deepEqual([unresolved.outcome, ambiguous.outcome], ['unknown', 'unknown']);
+    assert.equal(ambiguous.correlationQuality, 'ambiguous-thread');
+});

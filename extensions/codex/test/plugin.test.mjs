@@ -720,3 +720,35 @@ test('explicit snapshot focus cannot silently fall back to a different page or c
     assert.equal(selected._meta.jvmscopeFocus.sourceKey, sourceKey);
     assert.deepEqual(selected._meta.jvmscopeConclusion.scope, { view: 'snapshot', snapshots: [2], sourceKeys: [sourceKey] });
 });
+
+test('packaged TLS analyzer preserves orphan key exchange and succeeds on the following real handshake', async () => {
+    const real = await readFile(path.join(repo, 'frontend/test/tls/fixtures/runtime/jdk27-tlsv1.2-success-client.txt'), 'utf8');
+    const prefix = real.split(/\r?\n/).find(l => l.includes('Produced ClientHello handshake message')).split('|').slice(0, 6).join('|');
+    const filename = path.join(temporary, 'tls-orphan-keyexchange.txt');
+    await writeFile(filename, prefix + '|Produced ECDHE ClientKeyExchange handshake message\n' + real);
+    const result = await call('analyze_tls_log', { path: filename });
+    const [partial, complete] = result.interactions.items;
+    assert.deepEqual([partial.outcome, complete.outcome], ['unknown', 'success']);
+    assert.equal(partial.evidence.items[0].startLine, 1);
+    assert.match(partial.evidence.items[0].message, /^Produced ECDHE ClientKeyExchange/);
+    assert.deepEqual(complete.evidence.items.filter(e => e.message.includes('KeyExchange handshake message')).map(e => e.startLine), [136, 172]);
+});
+
+test('packaged GC analyzer preserves mode in a cropped log and isolates the following JVM startup', async () => {
+    const raw = await readFile(path.join(repo, 'frontend/test/gc/fixtures/jdk28-shenandoah/default.txt'), 'utf8');
+    const lines = raw.split(/\r?\n/);
+    const cropped = lines.slice(lines.findIndex(l => l.includes('Using Shenandoah')) + 1);
+    const filename = path.join(temporary, 'gc-cropped-shenandoah.log');
+    await writeFile(filename, cropped.join('\n'));
+    const result = await call('analyze_gc_log', { path: filename });
+    assert.equal(result.eventCount, 4);
+    assert.equal(result.sessions[0].shenandoahMode, 'generational');
+    assert.equal(result.sessions[0].shenandoahModeLine, 17);
+    const next = '[0.001s][info][gc] Using Shenandoah\n[0.010s][info][gc] GC(0) Pause Init Mark 0.008ms';
+    await writeFile(filename, cropped.join('\n').trimEnd() + '\n' + next);
+    const all = await call('analyze_gc_log', { path: filename });
+    const second = await call('analyze_gc_log', { path: filename, session: all.sessions[1].id });
+    assert.equal(all.sessions[0].shenandoahMode, 'generational');
+    assert.equal(second.sessions[1].shenandoahMode, null);
+    assert.equal(second.eventCount, 1);
+});

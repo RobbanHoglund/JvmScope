@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { analyzeThreadDumpData } from '../../assets/javautils/tda/analysis.js';
 import { analyzeThreadDump, parseThreadDump } from '../../assets/javautils/tda/parser.js';
 import { buildThreadDetailsViewModel } from '../../assets/javautils/tda/thread-modal.js';
@@ -128,4 +129,44 @@ test('file CPU cannot cross process or contradictory thread evidence; unusable c
     const absent = compare(first, json([{ ...worker, time: undefined, cpuTime: 1000 }], { time: at('02.001') }));
     assert.equal(absent.cpuRateBasis, 'snapshot-time');
     assert.equal(absent.cpuIntervalQuality, 'estimated');
+});
+
+test('a changed JVM build in the real two-dump CPU example breaks the series and suppresses its delta', () => {
+    const raw = readFileSync(new URL('../../../testdata/thread-dumps/jdk28-file-cpu-sequence.txt', import.meta.url), 'utf8');
+    const original = analyzeThreadDumpData(raw);
+    const workerIn = dump => dump.threads.find(t => t.threadName === 'example-cpu-worker');
+    assert.equal(workerIn(original.parsedDumps[1]).cpuRatePercent, 99.912456);
+
+    const index = raw.lastIndexOf('28-beta+26-ea');
+    assert.ok(index > raw.indexOf('28-beta+26-ea'));
+    const result = analyzeThreadDumpData(raw.slice(0, index) + '28-beta+27-ea' + raw.slice(index + '28-beta+26-ea'.length));
+    const [first, second] = result.parsedDumps.map(workerIn);
+    assert.equal(first.cpuTimeNs, '21998532');
+    assert.equal(second.cpuTimeNs, '1530293750');
+    assert.notEqual(first.seriesKey, second.seriesKey);
+    assert.equal(second.previousSourceKey, null);
+    assert.equal(second.seriesMatchReason, 'different-runtime-build');
+    assert.equal(second.cpuDeltaMs, null);
+    assert.equal(second.cpuRatePercent, null);
+    assert.equal(second.cpuDeltaStatus, 'identity-unavailable');
+    assert.equal(second.cpuIntervalQuality, 'conflicting');
+    assert.match(second.cpuIntervalReason, /runtime builds differ/);
+    assert.equal(result.parsedDumps[1].threadChanges.endedCount, null);
+    assert.equal(result.parsedDumps[1].threadChanges.newCount, null);
+    assert.equal(result.parsedDumps[1].smartAnalysis.findings.find(f => f.id === 'cpu-hot')?.threads?.some(t => t.sourceKey === second.sourceKey) ?? false, false);
+});
+
+test('file CPU treats absent build metadata as unknown, not contradictory; a later different known build breaks history', () => {
+    const first = json([{ ...worker, cpuTime: 0 }]);
+    const second = json([{ ...worker, time: at('02.001'), cpuTime: 1000000000 }], { time: at('02.000'), runtimeVersion: undefined });
+    const third = json([{ ...worker, time: at('04.001'), cpuTime: 2000000000 }], { time: at('04.000'), runtimeVersion: '28-ea+27' });
+    const result = analyzeThreadDumpData([first, second, third].map((text, i) => source(text, String(i))));
+    const [a, b, c] = result.parsedDumps.map(d => d.threads[0]);
+    assert.equal(b.seriesKey, a.seriesKey);
+    assert.equal(b.cpuRatePercent, 50);
+    assert.notEqual(c.seriesKey, b.seriesKey);
+    assert.equal(c.seriesMatchReason, 'different-runtime-build');
+    assert.equal(c.cpuDeltaMs, null);
+    assert.equal(c.cpuRatePercent, null);
+    assert.equal(c.cpuIntervalQuality, 'conflicting');
 });

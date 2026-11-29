@@ -104,7 +104,7 @@ test('self join and mutual joins are observed cycles, never JVM-confirmed deadlo
 });
 
 test('invalid file CPU values keep the thread, flag partial input and never attribute CPU to virtual threads', () => {
-    for (const [virtual, cpu] of [[true, '42'], [false, '-2'], [false, '9223372036854775808']]) {
+    for (const [virtual, cpu] of [[true, '42'], [false, '-2'], [false, '9223372036854775808'], [false, 'NaN'], [false, '1.5'], [false, ''], [false, '+1'], [false, '1e3']]) {
         const type = virtual ? ' virtual <java.lang.VirtualThread@222b>' : ' <java.lang.Thread@222b>';
         const result = analyzeThreadDump('#23 "worker"' + type + ' RUNNABLE cpuTime=' + cpu + ' ' + time);
         assert.equal(result.status, 'partial');
@@ -113,4 +113,26 @@ test('invalid file CPU values keep the thread, flag partial input and never attr
     const result = analyzeThreadDump(json([{ ...target, virtual: true, threadObj: 'java.lang.VirtualThread@222b', cpuTime: 42 }]));
     assert.equal(result.status, 'partial');
     assert.equal(result.snapshots[0].parsedThreads[0].cpuMs, null);
+});
+
+test('malformed CPU tokens retain raw thread, exact identity, stack and both join links', () => {
+    const original = readFileSync(new URL('../../../testdata/thread-dumps/jdk28-thread-join.txt', import.meta.url), 'utf8');
+    for (const [cpu, expectedStatus, expectedCounter] of [
+        ['NaN', 'partial', null], ['1.5', 'partial', null], ['', 'partial', null],
+        ['-2', 'partial', null], ['9223372036854775808', 'partial', null],
+        ['0', 'success', '0'], ['-1', 'success', null], ['9223372036854775807', 'success', '9223372036854775807'],
+    ]) {
+        const raw = original.replace('cpuTime=12000000', 'cpuTime=' + cpu);
+        const result = analyzeThreadDump(raw);
+        assert.equal(result.status, expectedStatus, cpu);
+        const threads = result.snapshots[0].parsedThreads;
+        assert.equal(threads.length, 5, cpu);
+        const main = threads.find(t => t.jvmId === 1);
+        assert.equal(main.cpuTimeNs, expectedCounter, cpu);
+        assert.equal(main.threadObj, 'java.lang.Thread@111a');
+        assert.ok(main.rawHeaderLine.includes('cpuTime=' + cpu + ' '));
+        assert.match(main.stackLines.join('\n'), /java\.lang\.Thread\.join/);
+        assert.equal(main.threadJoin.targetJvmId, 23);
+        assert.equal(buildThreadDependencyGraph(threads).metrics.threadJoinCount, 2, cpu);
+    }
 });

@@ -56,6 +56,7 @@ export function parseGcLog(input) {
     const lines=input.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').split('\n');
     const events=[], signals=[], warnings=[], sessions=[];
     let session, lastTime=null, legacyBlock=null, format='unknown', gcLike=0;
+    let collectorFromMode = false;
     const pending = new Map();
     function newSession() {
         session = {
@@ -63,6 +64,7 @@ export function parseGcLog(input) {
             runtimeVersion: null, runtimeVersionLine: null, shenandoahMode: null, shenandoahModeLine: null,
         };
         sessions.push(session);
+        collectorFromMode = false;
         lastTime = null;
         pending.clear();
     }
@@ -95,8 +97,19 @@ export function parseGcLog(input) {
         const trimmed=text.replace(/\[Times:[^\]]*\]/g,'').trim();
         let duration=trimmed.match(durationPattern);
         const kind=typeOf(trimmed,legacy);
-        if (session.collector === 'Unknown' && (legacy || recordId !== null)) {
-            session.collector = family(text) || 'Unknown';
+        if ((session.collector === 'Unknown' || collectorFromMode) && (legacy || recordId !== null)) {
+            const observedFamily = family(text);
+            if (observedFamily) {
+                if (collectorFromMode && observedFamily !== 'Shenandoah') {
+                    // The mode alone is weaker collector evidence than an
+                    // incompatible collector-specific GC record.
+                    session.shenandoahMode = null;
+                    session.shenandoahModeLine = null;
+                    note('Initialization mode conflicts with collector-specific GC evidence. Shenandoah mode is unavailable for this segment.');
+                }
+                session.collector = observedFamily;
+                collectorFromMode = false;
+            }
         }
         const idMatch=text.match(/^GC\((\d+)\)\s*/);
         const label=trimmed.replace(/^GC\(\d+\)\s*/,'');
@@ -144,14 +157,22 @@ export function parseGcLog(input) {
             const collectorStart = gcId === undefined && /^Using (?:G1|Serial|Parallel|Shenandoah|The Z Garbage Collector|ZGC|Concurrent Mark Sweep)\b/.test(body);
             // Both header orders occur. A second header of the same kind is a
             // new start even when the earlier JVM recorded no completed phases.
-            if (version) startSegment(session.runtimeVersion !== null);
+            // A recognized mode is also startup evidence: a later Version
+            // header cannot inherit an earlier init-only segment's mode.
+            if (version) startSegment(session.runtimeVersion !== null || session.shenandoahMode !== null);
             if (collectorStart) startSegment(session.collector !== 'Unknown');
             const clock = observeClock(clockOf(prefix));
             if (version) recordVersion(version[1], line);
             if (collectorStart) session.collector = family(body) || 'Unknown';
-            if (isInit && session.collector === 'Shenandoah') {
+            if (isInit && (session.collector === 'Shenandoah' || session.collector === 'Unknown')) {
+                // HotSpot's Shenandoah initialization emits these exact modes.
+                // A cropped log may omit Using Shenandoah but retain Mode.
                 const mode = body.match(/^Mode:\s*(?:Snapshot-At-The-Beginning \(SATB\)|(satb|generational|passive))\s*$/i);
                 if (mode) {
+                    if (session.collector === 'Unknown') {
+                        session.collector = 'Shenandoah';
+                        collectorFromMode = true;
+                    }
                     session.shenandoahMode = mode[1]?.toLowerCase() || 'satb';
                     session.shenandoahModeLine = line;
                 }

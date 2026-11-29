@@ -336,3 +336,22 @@ test('suppresses allocation rates for missing, reset, ambiguous, and non-adjacen
         assert.equal(second.allocationRateBytesPerSecond, null);
     }
 });
+
+test('shared counter model rejects contradictory runtime builds even for an externally supplied matched series', () => {
+    const previous = { sourceKey: 'first', cpuTimeNs: '0', cpuMs: 0, allocatedBytes: 0, observationTime: '2026-11-29T12:00:00Z' };
+    const current = { sourceKey: 'second', previousSourceKey: 'first', seriesMatchStatus: 'matched',
+        cpuTimeNs: '1000000000', cpuMs: 1000, allocatedBytes: 1000, observationTime: '2026-11-29T12:00:02Z' };
+    const dumps = [previous, current].map((thread, index) => ({
+        index, threads: [thread], processId: '34', runtime: { runtimeVersion: '28-ea+' + (26 + index) },
+    }));
+    const series = [{ occurrences: [previous, current].map((thread, dumpIndex) => ({ thread, dumpIndex, sourceKey: thread.sourceKey })) }];
+    annotateCpuRates(dumps, series);
+    assert.equal(current.cpuMs, 1000);
+    assert.equal(current.cpuDeltaMs, null);
+    assert.equal(current.cpuRatePercent, null);
+    assert.equal(current.cpuDeltaStatus, 'identity-unavailable');
+    assert.equal(current.cpuIntervalQuality, 'conflicting');
+    assert.match(current.cpuIntervalReason, /runtime builds differ/);
+    assert.equal(current.allocatedDeltaBytes, null);
+    assert.equal(current.allocationRateBytesPerSecond, null);
+});

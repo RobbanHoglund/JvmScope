@@ -217,3 +217,46 @@ for(const report of reports)for(const c of report.cases.filter(c=>c.status==='ca
         assert.equal(a.stats.pauses,collections.reduce((sum,m)=>sum+Number(m[2]),0),'G1 pause count matches young plus old generation beans, excluding concurrent cycles');
     }
 });
+
+test('cropped Shenandoah captures recover exact mode evidence without a banner or extra GC events', () => {
+    for (const [filename, expected] of [['default.txt', 'generational'], ['generational.txt', 'generational'], ['satb.txt', 'satb']]) {
+        const full = readFileSync(new URL(filename, shenandoahFixtures), 'utf8');
+        const lines = full.split(/\r?\n/);
+        const afterBanner = lines.slice(lines.findIndex(l => /Using Shenandoah/.test(l)) + 1);
+        const cropped = afterBanner.join('\n');
+        const p = parseGcLog(cropped);
+        const [s] = p.sessions;
+        assert.equal(s.collector, 'Shenandoah');
+        assert.equal(s.runtimeVersion, '28-beta+26-ea');
+        assert.equal(s.shenandoahMode, expected);
+        assert.equal(s.shenandoahModeLine, afterBanner.findIndex(l => /Mode: /.test(l)) + 1);
+        assert.equal(p.events.length, parseGcLog(full).events.length);
+        assert.equal(analyzeGc(p, {session:s.id}).stats.pauses, analyzeGc(parseGcLog(full)).stats.pauses);
+        const [missing] = parseGcLog(afterBanner.filter(l => !/Mode: /.test(l)).join('\n')).sessions;
+        assert.equal(missing.shenandoahMode, null);
+        assert.equal(missing.shenandoahModeLine, null);
+    }
+});
+
+test('mode-only startup metadata cannot leak into another startup; other collector evidence overrides mode inference', () => {
+    const initialMode = line(.003, 'Mode: generational', 'gc,init');
+    const laterPause = line(.010, 'GC(0) Pause Init Mark 0.008ms');
+    for (const next of [
+        [line(.004, 'Using Shenandoah'), laterPause],
+        [line(.004, 'Version: 28-beta+27-ea (release)', 'gc,init'), laterPause],
+    ]) {
+        const p = parse(initialMode, ...next);
+        assert.equal(p.sessions.length, 1);
+        assert.equal(p.sessions[0].id, 1);
+        assert.equal(p.sessions[0].shenandoahMode, null);
+        assert.equal(p.sessions[0].shenandoahModeLine, null);
+        assert.equal(p.events.length, 1);
+    }
+    const [g1] = parse(initialMode, line(.010, 'GC(0) Pause Young (Normal) (G1 Evacuation Pause) 20M->4M(32M) 1ms')).sessions;
+    assert.equal(g1.collector, 'G1');
+    assert.equal(g1.shenandoahMode, null);
+    assert.equal(g1.shenandoahModeLine, null);
+    const [zgc] = parse(line(.001, 'Using The Z Garbage Collector'), initialMode, laterPause).sessions;
+    assert.equal(zgc.collector, 'ZGC');
+    assert.equal(zgc.shenandoahMode, null);
+});

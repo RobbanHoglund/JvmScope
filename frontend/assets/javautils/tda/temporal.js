@@ -2,6 +2,9 @@
 
 import { ELAPSED_REGRESSION_REASON, threadComparisonInterval } from './time-quality.js';
 import { cpuNanoseconds } from './dump-to-file.js';
+import { runtimeBuildsConflict } from './snapshot-quality.js';
+
+const RUNTIME_BUILD_CONFLICT_REASON = 'The reported JVM runtime builds differ; thread continuity, CPU and allocation comparisons are unavailable.';
 
 function finiteNumber(value) {
     if (value == null || value === '') return null;
@@ -26,15 +29,16 @@ function cpuCounterDeltaMs(previous, current) {
     return previousMs == null || currentMs == null ? null : currentMs - previousMs;
 }
 
-function initializeThread(thread, status = 'first-occurrence') {
+function initializeThread(thread, status = 'first-occurrence', conflictReason = null) {
+    const reason = conflictReason || (status === 'elapsed-counter-regressed' ? ELAPSED_REGRESSION_REASON : null);
     thread.cpuDeltaMs = null;
     thread.cpuIntervalMs = null;
     thread.cpuRatePercent = null;
     thread.cpuRateBasis = 'unavailable';
     thread.cpuDeltaStatus = status;
-    thread.cpuIntervalQuality = status === 'elapsed-counter-regressed' ? 'conflicting' : 'unavailable';
+    thread.cpuIntervalQuality = reason ? 'conflicting' : 'unavailable';
     thread.cpuIntervalUncertaintyMs = null;
-    thread.cpuIntervalReason = status === 'elapsed-counter-regressed' ? ELAPSED_REGRESSION_REASON : null;
+    thread.cpuIntervalReason = reason;
     thread.allocatedDeltaBytes = null;
     thread.allocationDeltaBounds = null;
     thread.allocationRateBounds = null;
@@ -42,8 +46,8 @@ function initializeThread(thread, status = 'first-occurrence') {
     thread.allocationRateBytesPerSecond = null;
     thread.allocationRateBasis = 'unavailable';
     thread.allocationDeltaStatus = status;
-    thread.allocationIntervalQuality = status === 'elapsed-counter-regressed' ? 'conflicting' : 'unavailable';
-    thread.allocationIntervalReason = status === 'elapsed-counter-regressed' ? ELAPSED_REGRESSION_REASON : null;
+    thread.allocationIntervalQuality = reason ? 'conflicting' : 'unavailable';
+    thread.allocationIntervalReason = reason;
 }
 
 /**
@@ -61,7 +65,9 @@ export function annotateCpuRates(dumps, series) {
         (dump?.threads || []).forEach((thread) => initializeThread(
             thread,
             thread?.seriesMatchReason === 'elapsed-counter-regressed' ? 'elapsed-counter-regressed'
+                : thread?.seriesMatchReason === 'different-runtime-build' ? 'identity-unavailable'
                 : thread?.seriesMatchStatus === 'ambiguous' ? 'identity-ambiguous' : 'first-occurrence',
+            thread?.seriesMatchReason === 'different-runtime-build' ? RUNTIME_BUILD_CONFLICT_REASON : null,
         ));
     });
 
@@ -105,9 +111,23 @@ export function annotateCpuRates(dumps, series) {
                 continue;
             }
 
+            // Defend the shared counter model even if supplied with a stale
+            // external series. A runtime build cannot change inside one live JVM.
+            const previousDump = dumpsByIndex.get(previous.dumpIndex);
+            const currentDump = dumpsByIndex.get(current.dumpIndex);
+            if (runtimeBuildsConflict(previousDump, currentDump)) {
+                initializeThread(thread, 'identity-unavailable', RUNTIME_BUILD_CONFLICT_REASON);
+                continue;
+            }
+            if (previousDump?.correlationProcessSegment != null && currentDump?.correlationProcessSegment != null
+                && previousDump.correlationProcessSegment !== currentDump.correlationProcessSegment) {
+                initializeThread(thread, 'identity-unavailable');
+                continue;
+            }
+
             if (previous.thread.cpuTimeNs != null || thread.cpuTimeNs != null) {
-                const before = dumpsByIndex.get(previous.dumpIndex)?.processId;
-                const after = dumpsByIndex.get(current.dumpIndex)?.processId;
+                const before = previousDump?.processId;
+                const after = currentDump?.processId;
                 if (before == null || after == null || !/^\d+$/.test(before) || String(before) !== String(after)) {
                     initializeThread(thread, 'identity-unavailable');
                     continue;

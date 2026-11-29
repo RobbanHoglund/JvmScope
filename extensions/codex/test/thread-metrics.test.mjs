@@ -107,3 +107,21 @@ test('Codex inventory and metric endpoints retain resolved Thread.join evidence'
     assert.equal(rows.find(t => t.name === 'ordinary-object-wait').threadJoin, undefined);
     assert.deepEqual(s.measurements.threads.items.find(t => t.sourceKey === main.sourceKey).current.threadJoin, main.threadJoin);
 });
+
+test('Codex retains cumulative CPU but suppresses comparisons and baselines across contradictory runtime builds', async () => {
+    const capture = await readCapture(fileURLToPath(new URL('../../../testdata/thread-dumps/jdk28-file-cpu-sequence.txt', import.meta.url)));
+    const index = capture.text.lastIndexOf('28-beta+26-ea');
+    // This is a deliberately modified synthetic capture; never reuse the real
+    // capture's hash for the modified text.
+    const changed = { ...capture, text: capture.text.slice(0, index) + '28-beta+27-ea' + capture.text.slice(index + '28-beta+26-ea'.length), sha256: null };
+    const [first, second] = analyzeThreads([changed]).snapshots.items;
+    const workerIn = snapshot => snapshot.measurements.threads.items.find(t => t.name === 'example-cpu-worker');
+    assert.equal(workerIn(first).current.cpuTimeNs, '21998532');
+    const worker = workerIn(second);
+    assert.equal(worker.current.cpuTimeNs, '1530293750');
+    assert.equal(worker.cpu.percent, null);
+    assert.equal(worker.cpu.quality, 'conflicting');
+    assert.equal(worker.cpu.status, 'identity-unavailable');
+    assert.equal(worker.baseline, null);
+    assert.notEqual(worker.seriesKey, workerIn(first).seriesKey);
+});

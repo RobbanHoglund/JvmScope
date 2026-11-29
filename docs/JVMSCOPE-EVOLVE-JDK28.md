@@ -143,3 +143,12 @@ CPU-härdning: virtuella trådar med felaktigt angiven CPU och ogiltiga värden 
 [Körbart exempel](../testdata/thread-dumps/jdk28-thread-join.txt) · [Regressionstester](../frontend/test/tda/jdk28-thread-join.test.js).
 
 Ytterligare regressioner för grafen finns i [dependency-graph-view.test.js](../frontend/test/tda/dependency-graph-view.test.js) och för Codex-evidensen i [thread-metrics.test.mjs](../extensions/codex/test/thread-metrics.test.mjs). Kontrollera att Compact visar 30 av 40 direkta join-länkar och att Complete visar alla 40. En observerad join-cykel färgas i båda grafprojektionerna utan att markeras som JVM-bekräftad deadlock.
+
+## Omgranskning av 2ad60ea · fyra blockerande regressioner
+
+- **CPU och trådhistorik:** olika uttryckligt rapporterade runtime-buildar bryter processsegmentet och trådserien, även med matchande PID, JVM-ID och objekthash. Ändra andra buildraden i det verkliga CPU-exemplet till `28-beta+27-ea`: CPU-totalen är kvar, delta/procent och baseline saknas, intervallet är conflicting. Originalet ger fortfarande 99,912456 %. Saknad build är inte en konflikt i sig; saknade metadata får inte överbrygga två motstridiga kända buildar. Lika buildar bevisar inte processidentitet.
+- **TLS:** en ensam `Produced ECDHE ClientKeyExchange handshake message` med samma JVM-tråd-ID före den riktiga JDK 27-klientloggen behålls med unknown. Den fullständiga efterföljande handskakningen är success och dess två KeyExchange-rader ligger på 136 och 172. En tidigare olöst ClientHello behåller det konservativa korrelationsskyddet.
+- **GC:** ta bort raderna t.o.m. Using Shenandoah i default.txt. Raden Mode: generational är nu rad 17 och ska fortfarande ge generational, fyra händelser. Ett känt annat collector-namn får inte Shenandoah-metadata; en ny startup får inte ärva mode.
+- **Tråddump:** byt main-trådens cpuTime=12000000 i jdk28-thread-join.txt till NaN, 1.5, tomt värde eller utanför signed long. Partial, fem trådar och två join-länkar; ackumulerad CPU okänd. 0 och -1 bevarar sina dokumenterade betydelser.
+
+Kör de riktade testerna för TDA (inklusive identity och temporal), TLS sequence-model, GC parser samt Codex thread-metrics och plugin. Verifiera också byggd frontend och paketerad VS Code/Codex innan merge. Regressionerna ska köras mot samma commit; detta avsnitt är ett acceptanskontrakt, inte ett påstående om genomförd fullständig testmatris.

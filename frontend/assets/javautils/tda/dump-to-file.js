@@ -1,5 +1,5 @@
 /** Adapters for HotSpot Thread.dump_to_file. No inferred metrics. */
-const FILE_THREAD_HEADER = /^#(?<jvmId>\d+)\s+"(?<threadName>[^\r\n]*)"(?:\s+(?<virtual>virtual))?(?:\s+<(?<threadObj>[^\s<>]+@[0-9a-fA-F]+)>)?(?:\s+(?<state>NEW|RUNNABLE|BLOCKED|WAITING|TIMED_WAITING|TERMINATED)(?:\s+cpuTime=(?<cpuTime>-?\d+))?\s+(?<time>\S+))?\s*$/;
+const FILE_THREAD_HEADER = /^#(?<jvmId>\d+)\s+"(?<threadName>[^\r\n]*)"(?:\s+(?<virtual>virtual))?(?:\s+<(?<threadObj>[^\s<>]+@[0-9a-fA-F]+)>)?(?:\s+(?<state>NEW|RUNNABLE|BLOCKED|WAITING|TIMED_WAITING|TERMINATED)(?:\s+cpuTime=(?<cpuTime>\S*))?\s+(?<time>\S+))?\s*$/;
 const isThreadId = value => (typeof value === 'string' && /^\d+$/.test(value))
     || (Number.isSafeInteger(value) && value >= 0);
 const OBJECT_ID = /^(?<lockType>[^\s<>]+)@[0-9a-fA-F]+$/;
@@ -21,6 +21,7 @@ export function parseFileThreadHeader(line) {
         try { fields.threadName = JSON.parse('"' + fields.threadName + '"'); }
         catch { return null; }
     }
+    // A malformed optional CPU token must not invalidate the thread header.
     const cpuTimeNs = fields.virtual ? null : cpuNanoseconds(fields.cpuTime);
     const invalidCpuTime = fields.cpuTime != null && fields.cpuTime !== '-1' && cpuTimeNs == null;
     return {

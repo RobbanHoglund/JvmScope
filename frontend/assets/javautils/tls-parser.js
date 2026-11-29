@@ -130,7 +130,9 @@ class Interaction {
         return this.rawLines.length > 0;
     }
 
-    isRealHandshakeInteraction() {
+    // Context sufficient to preserve the existing unresolved-handshake
+    // boundary protection. A lone key-exchange record has no such context.
+    hasHandshakeContext() {
         return (
             this.sawClientHello ||
             this.sawServerHello ||
@@ -138,9 +140,14 @@ class Interaction {
             this.initiatedByPeer ||
             this.sawHandshakeFinished ||
             this.sawCertRequest ||
-            this.failureReason || this.failureEvidence.some(evidence => evidence.key === 'socket_timeout') ||
-            this.observedRecords.some(record => TLS_KEY_EXCHANGE_MESSAGE.test(record.message))
+            this.failureReason || this.failureEvidence.some(evidence => evidence.key === 'socket_timeout')
         );
+    }
+
+    isRealHandshakeInteraction() {
+        // Keep partial key-exchange evidence without claiming a live connection.
+        return this.hasHandshakeContext()
+            || this.observedRecords.some(record => TLS_KEY_EXCHANGE_MESSAGE.test(record.message));
     }
 	
 	captureProducedClientCertificateSubject(text) {
@@ -499,7 +506,7 @@ export function splitIntoInteractionsFromLines(lines) {
             else {
                 // A JVM thread is not a connection ID. A new ClientHello cannot
                 // retire an unfinished handshake or make its later records attributable.
-                if (current.isRealHandshakeInteraction()
+                if (current.hasHandshakeContext()
                     && (isTlsCorrelationAmbiguous(current) || (!current.sawHandshakeFinished && !current.failureReason))) {
                     boundaryWarning = pl.format === 'legacy'
                         ? 'A new legacy ClientHello follows an unresolved handshake; subsequent records have no reliable connection identity.'

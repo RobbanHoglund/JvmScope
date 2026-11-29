@@ -1,6 +1,7 @@
 /** Pure within-snapshot identity helpers. This module has no DOM or D3 dependencies. */
 
 import { threadElapsedComparison } from './time-quality.js';
+import { reportedRuntimeBuild } from './snapshot-quality.js';
 
 function normalizedIdentityValue(value) {
     return String(value ?? '').trim().toLowerCase();
@@ -117,7 +118,8 @@ export function assignThreadSourceKeys(threads, snapshotIndex = 0) {
 /**
  * Correlates threads only with the immediately preceding snapshot. A match must
  * be one-to-one and use compatible exact JVM identifiers; names and stacks are
- * never sufficient. A missing PID cannot bridge two different known processes.
+ * never sufficient. Missing PID/build metadata cannot bridge contradictory
+ * known process IDs or runtime builds.
  * Every unmatched or ambiguous thread starts a new series.
  */
 export function correlateThreadsAcrossSnapshots(dumps) {
@@ -127,16 +129,28 @@ export function correlateThreadsAcrossSnapshots(dumps) {
     let ambiguousThreads = 0;
     let identityComparisons = 0;
     let lastKnownProcessId = '';
+    let lastKnownRuntimeBuild = null;
     let processSegment = 0;
 
     normalizedDumps.forEach((dump, dumpPosition) => {
         const threads = Array.isArray(dump?.threads) ? dump.threads : [];
         const processId = normalizedIdentityValue(dump?.processId);
         const differentProcess = processId && lastKnownProcessId && processId !== lastKnownProcessId;
-        if (differentProcess) processSegment += 1;
+        const runtimeBuild = reportedRuntimeBuild(dump);
+        const differentRuntimeBuild = !differentProcess && runtimeBuild !== null
+            && lastKnownRuntimeBuild !== null && runtimeBuild !== lastKnownRuntimeBuild;
+        const newProcessSegment = differentProcess || differentRuntimeBuild;
+        if (newProcessSegment) {
+            processSegment += 1;
+            // A boundary discards inherited metadata from the previous process.
+            // A build boundary without PID does not establish a new known PID.
+            lastKnownRuntimeBuild = null;
+            if (differentRuntimeBuild) lastKnownProcessId = '';
+        }
         if (dump) dump.correlationProcessSegment = processSegment;
         if (processId) lastKnownProcessId = processId;
-        const previousThreads = !differentProcess && dumpPosition > 0 && Array.isArray(normalizedDumps[dumpPosition - 1]?.threads)
+        if (runtimeBuild !== null) lastKnownRuntimeBuild = runtimeBuild;
+        const previousThreads = !newProcessSegment && dumpPosition > 0 && Array.isArray(normalizedDumps[dumpPosition - 1]?.threads)
             ? normalizedDumps[dumpPosition - 1].threads
             : [];
         const previousIdentityIndexes = indexThreadsByIdentity(previousThreads);
@@ -194,9 +208,11 @@ export function correlateThreadsAcrossSnapshots(dumps) {
                 ? 'first-snapshot'
                 : differentProcess
                     ? 'different-process'
-                    : proposal.hasPartialConflict
-                        ? 'conflicting-identifiers'
-                        : 'no-adjacent-match';
+                    : differentRuntimeBuild
+                        ? 'different-runtime-build'
+                        : proposal.hasPartialConflict
+                            ? 'conflicting-identifiers'
+                            : 'no-adjacent-match';
             startThreadSeries(thread, dump.index ?? dumpPosition, threadIndex, usedSeriesKeys, 'new', reason);
         });
     });
