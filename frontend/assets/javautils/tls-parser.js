@@ -205,6 +205,7 @@ class Interaction {
                 return !legacyFlight && encryptedExtensions && firstFinishedMatches('server')
                     ? result('tls13-encrypted-extensions', [encryptedExtensions]) : null;
             }
+            if (encryptedExtensions) return null;
             if (clientExchange && firstFinishedMatches('client')) {
                 return result('full-client-key-exchange', [clientExchange]);
             }
@@ -250,8 +251,8 @@ class Interaction {
             }
             if (/^(?:Produced|Consuming) (?:(?:client|server) )?(?:Certificate|CertificateRequest|CertificateVerify|CompressedCertificate)\b/i.test(message)) fullFlight = true;
             const encrypted = message.match(/^(Produced|Consuming) EncryptedExtensions (?:handshake )?message\b/i);
-            if (encrypted && serverHello) {
-                if (encrypted[1].toLowerCase() === clientAction) return null;
+            if (encrypted) {
+                if (!serverHello || encrypted[1].toLowerCase() === clientAction) return null;
                 encryptedExtensions = headerLine(record);
             }
             const finished = message.match(/^(Produced|Consuming) (?:(client|server) )?Finished handshake message\b/i);

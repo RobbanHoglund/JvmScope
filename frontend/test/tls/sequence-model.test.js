@@ -329,7 +329,9 @@ test('TLS version and resumption evidence are ordered, negotiated and direction-
         '}', ')',
     ];
     const id = '1234AABB';
-    const sameIds = [...sessionHello('Produced', 'Client', id), ...sessionHello('Consuming', 'Server', id)];
+    const clientHello = sessionHello('Produced', 'Client', id);
+    const serverHello = sessionHello('Consuming', 'Server', id);
+    const sameIds = [...clientHello, ...serverHello];
     const mismatchedIds = [...sessionHello('Produced', 'Client', id), ...sessionHello('Consuming', 'Server', '4321AABB')];
     const emptyIds = [...sessionHello('Produced', 'Client', ''), ...sessionHello('Consuming', 'Server', '')];
     for (const [name, records] of [
@@ -346,6 +348,9 @@ test('TLS version and resumption evidence are ordered, negotiated and direction-
         ['empty session IDs', [...emptyIds, v12, ...finished]],
         ['unnegotiated version', [...sameIds, ...finished]],
         ['TLS1.3 compatibility ID echo', [...sameIds, v13, ...finished]],
+        ['resumed TLS1.2 plus EncryptedExtensions', [...sameIds, v12, ee, ...finished]],
+        ['resumed TLS1.2 plus EncryptedExtensions before ServerHello', [...clientHello, ee, ...serverHello, v12, ...finished]],
+        ['full TLS1.2 plus EncryptedExtensions', [...start, v12, cke, ee, ...finished.slice().reverse()]],
         ['explicit rejection', [...sameIds, v12, line('Session not resumed.'), ...finished]],
         ['full certificate flight', [...sameIds, v12, line('Consuming server Certificate handshake message'), ...finished]],
         ['abbreviated Finished wrong order', [...sameIds, v12, ...finished.slice().reverse()]],
@@ -393,4 +398,3 @@ test('isolated TLS 1.2 exchange before TLS 1.3 preserves outcomes across JDKs an
         }
     }
 });
-
