@@ -754,7 +754,7 @@ export function buildThreadDependencyGraph(threads, deadlocks = []) {
     for (const node of threadNodes) {
         node.observedCycleId = cycleByNodeId.get(node.id) || null;
     }
-    for (const edge of dependencyEdges) {
+    for (const edge of [...dependencyEdges, ...resourceEdges.filter(edge => edge.joinEvidence)]) {
         const sourceCycle = cycleByNodeId.get(edge.source);
         edge.observedCycle = Boolean(sourceCycle && sourceCycle === cycleByNodeId.get(edge.target));
         edge.observedCycleId = edge.observedCycle ? sourceCycle : null;

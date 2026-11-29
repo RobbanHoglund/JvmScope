@@ -141,3 +141,5 @@ En länks riktning är väntare → tråden vars avslut väntas på. Krav: WAITI
 CPU-härdning: virtuella trådar med felaktigt angiven CPU och ogiltiga värden i text/JSON behålls med okänd CPU och partiell parsning, inte med ett påhittat mätvärde.
 
 [Körbart exempel](../testdata/thread-dumps/jdk28-thread-join.txt) · [Regressionstester](../frontend/test/tda/jdk28-thread-join.test.js).
+
+Ytterligare regressioner för grafen finns i [dependency-graph-view.test.js](../frontend/test/tda/dependency-graph-view.test.js) och för Codex-evidensen i [thread-metrics.test.mjs](../extensions/codex/test/thread-metrics.test.mjs). Kontrollera att Compact visar 30 av 40 direkta join-länkar och att Complete visar alla 40. En observerad join-cykel färgas i båda grafprojektionerna utan att markeras som JVM-bekräftad deadlock.

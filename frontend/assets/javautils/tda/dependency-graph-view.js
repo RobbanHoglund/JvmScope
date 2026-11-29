@@ -1707,7 +1707,7 @@ class ThreadDependencyGraphView {
             group.append(createElement('strong', '', `${label}: `), createElement('span', '', value));
             this.elements.metrics.appendChild(group);
         });
-        if (this.projectionMeta.hiddenLockCount || this.projectionMeta.hiddenWaiterObservationCount) {
+        if (this.projectionMeta.hiddenLockCount || this.projectionMeta.hiddenWaiterObservationCount || this.projectionMeta.hiddenJoinCount) {
             const showAll = createElement('button', 'btn btn-sm', 'Show all matching contention');
             showAll.type = 'button';
             showAll.addEventListener('click', () => this.setDensityProfile('complete'));

@@ -237,3 +237,51 @@ test('fit bounds include long SVG labels and exclude invalid node positions', as
         assert.deepEqual(view.graphBounds(true), { x0: 0, y0: 0, x1: view.width, y1: view.height });
     });
 });
+
+test('JDK 28 direct Thread.join edges stay visible in both default projections and respect density', () => {
+    const time = '2026-11-29T12:00:00Z';
+    const makeRows = count => {
+        const rows = ['#1 "target" <java.lang.Thread@1> RUNNABLE cpuTime=5 ' + time,
+            '    demo.Worker.run(Unknown Source)', ''];
+        for (let i = 2; i <= count + 1; i++) {
+            rows.push('#' + i + ' "joiner" <java.lang.Thread@' + i.toString(16) + '> WAITING cpuTime=0 ' + time,
+                '    java.lang.Object.wait0(Native Method)',
+                '    - waiting on <java.lang.Thread@1>',
+                '    java.lang.Thread.join(Unknown Source)', '');
+        }
+        return parseThreadDump(rows.join('\n'));
+    };
+    const view = createThreadDependencyGraphView();
+    view.model = buildThreadDependencyGraph(makeRows(40));
+    view.fullNodeById = new Map(view.model.nodes.map(node => [node.id, node]));
+    for (const mode of ['resource', 'dependency']) {
+        view.options.view = mode;
+        view.options.density = 'compact';
+        const compact = view.projectionData();
+        assert.equal(compact.edges.filter(e => e.joinEvidence).length, 30);
+        assert.equal(compact.meta.hiddenJoinCount, 10);
+        assert.ok(compact.edges.every(e => !e.confirmedDeadlock));
+        view.options.density = 'complete';
+        const complete = view.projectionData();
+        assert.equal(complete.edges.filter(e => e.joinEvidence).length, 40);
+        assert.equal(complete.meta.hiddenJoinCount, 0);
+    }
+    view.options.view = 'resource';
+    view.options.showWaits = false;
+    assert.equal(view.projectionData().edges.length, 0);
+    view.options.showWaits = true;
+    view.options.scope = 'deadlock';
+    assert.equal(view.projectionData().edges.length, 0);
+});
+
+test('direct mutual join links show observed cycles in resource and dependency views without a confirmed deadlock', () => {
+    const time = '2026-11-29T12:00:00Z';
+    const threads = parseThreadDump([1, 2].map(id =>
+        '#' + id + ' "joiner" <java.lang.Thread@' + id + '> WAITING cpuTime=0 ' + time + '\n' +
+        '    java.lang.Object.wait0(Native Method)\n    - waiting on <java.lang.Thread@' + (3 - id) + '>\n' +
+        '    java.lang.Thread.join(Unknown Source)\n').join('\n'));
+    const graph = buildThreadDependencyGraph(threads);
+    assert.equal(graph.metrics.observedDependencyCycleCount, 1);
+    assert.equal(graph.metrics.confirmedDeadlockCycleCount, 0);
+    assert.ok([...graph.resourceEdges, ...graph.dependencyEdges].every(e => e.observedCycle && !e.confirmedDeadlock));
+});

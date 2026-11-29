@@ -92,3 +92,18 @@ test('model comparison is compact without losing bounds, endpoint identity or om
     const list = compact[2].measurements.threads;
     assert.equal(list.shown + list.omitted, list.total);
 });
+
+test('Codex inventory and metric endpoints retain resolved Thread.join evidence', async () => {
+    const capture = await readCapture(fileURLToPath(new URL('../../../testdata/thread-dumps/jdk28-thread-join.txt', import.meta.url)));
+    const { snapshots } = analyzeThreads([capture]);
+    const s = snapshots.items[0];
+    const rows = s.threadInventory.items;
+    const main = rows.find(t => t.name === 'main');
+    const target = rows.find(t => t.sourceKey === main.threadJoin.targetSourceKey);
+    assert.equal(main.threadJoin.status, 'resolved');
+    assert.equal(main.threadJoin.targetJvmId, 23);
+    assert.equal(main.threadJoin.targetObject, target.threadObj);
+    assert.equal(target.threadJoin.targetJvmId, 25);
+    assert.equal(rows.find(t => t.name === 'ordinary-object-wait').threadJoin, undefined);
+    assert.deepEqual(s.measurements.threads.items.find(t => t.sourceKey === main.sourceKey).current.threadJoin, main.threadJoin);
+});
