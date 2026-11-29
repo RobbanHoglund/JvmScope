@@ -205,3 +205,68 @@ test('a standalone TLS key exchange is preserved without poisoning the following
     assert.deepEqual([unresolved.outcome, ambiguous.outcome], ['unknown', 'unknown']);
     assert.equal(ambiguous.correlationQuality, 'ambiguous-thread');
 });
+
+test('two unresolved key-exchange stages cannot lend their Finished to the next ClientHello on the same JVM thread', () => {
+    const messages = [
+        'Consuming ECDH ServerKeyExchange handshake message',
+        'Produced ECDHE ClientKeyExchange handshake message',
+        'Produced ClientHello handshake message',
+        'Consuming ServerHello handshake message',
+        'Produced client Finished handshake message',
+        'Consuming server Finished handshake message',
+    ];
+    const raw = messages.map((message, i) => line(message, 'A', '12:00:00.00' + (i + 1))).join('\n');
+    const result = analyzeTlsLog(raw);
+    assert.equal(result.status, 'partial');
+    assert.deepEqual(result.interactions.map(i => i.outcome), ['unknown', 'unknown']);
+    assert.deepEqual(result.interactions.map(i => i.correlationQuality), ['ambiguous-thread', 'ambiguous-thread']);
+    const [a, b] = result.interactions;
+    assert.deepEqual(tlsObservedSequence(a).map(e => e.sourceLine), [1, 2]);
+    assert.deepEqual(tlsObservedSequence(b).map(e => e.sourceLine), [3, 4, 5, 6]);
+    for (const i of [a, b]) {
+        assert.equal(i.direction, 'unknown');
+        assert.equal(i.sawHandshakeFinished, false);
+        assert.ok(i.correlationWarnings.length);
+        for (const e of tlsObservedSequence(i)) {
+            assert.equal(e.postHandshake, false);
+            assert.equal(i.rawLines[e.rawIndex], raw.split('\n')[e.sourceLine - 1]);
+        }
+    }
+});
+
+test('the isolated client exchange exception requires a fresh ordered compatible exchange before Finished', () => {
+    const old = line('Produced ECDHE ClientKeyExchange handshake message');
+    const start = [hello(), line('Consuming ServerHello handshake message')];
+    const end = [line('Produced client Finished handshake message'), line('Consuming server Finished handshake message')];
+    for (const next of [
+        [...start, ...end],
+        [...start, line('Consuming ECDHE ClientKeyExchange handshake message'), ...end],
+        [...start, ...end, line('Produced ECDHE ClientKeyExchange handshake message')],
+    ]) {
+        const pair = parse(old, ...next);
+        assert.deepEqual(pair.map(i => i.outcome), ['unknown', 'unknown']);
+        assert.deepEqual(pair.map(i => i.correlationQuality), ['ambiguous-thread', 'ambiguous-thread']);
+    }
+    const valid = parse(old, ...start, line('Produced ECDHE ClientKeyExchange handshake message'), ...end);
+    assert.deepEqual(valid.map(i => i.outcome), ['unknown', 'success']);
+    assert.deepEqual(valid.map(i => i.correlationQuality), ['thread-based', 'thread-based']);
+
+    // The uncertainty must survive an additional ClientHello boundary.
+    const three = parse(old, ...start, ...end, ...start, line('Produced ECDHE ClientKeyExchange handshake message'), ...end);
+    assert.deepEqual(three.map(i => i.outcome), ['unknown', 'unknown', 'unknown']);
+    assert.ok(three.every(i => i.correlationQuality === 'ambiguous-thread'));
+});
+
+test('an unresolved server exchange or multiple client exchanges are not isolated client fragments', () => {
+    const follow = [hello(), line('Consuming ServerHello handshake message'), line('Produced ECDHE ClientKeyExchange handshake message'),
+        line('Produced client Finished handshake message'), line('Consuming server Finished handshake message')];
+    for (const preceding of [
+        [line('Consuming ECDH ServerKeyExchange handshake message')],
+        [line('Produced ECDHE ClientKeyExchange handshake message'), line('Produced ECDHE ClientKeyExchange handshake message')],
+        [line('Produced ECDHE ClientKeyExchange handshake message'), line('Produced client Finished handshake message')],
+    ]) {
+        const pair = parse(...preceding, ...follow);
+        assert.deepEqual(pair.map(i => i.outcome), ['unknown', 'unknown']);
+        assert.ok(pair.every(i => i.correlationQuality === 'ambiguous-thread'));
+    }
+});

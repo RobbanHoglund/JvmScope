@@ -130,24 +130,63 @@ class Interaction {
         return this.rawLines.length > 0;
     }
 
-    // Context sufficient to preserve the existing unresolved-handshake
-    // boundary protection. A lone key-exchange record has no such context.
+    // The exception is deliberately narrow: exactly one client key-exchange
+    // observation, not an unfinished multi-stage handshake. Unrelated logger
+    // records are not handshake stages.
+    hasIsolatedClientKeyExchange() {
+        if (isTlsCorrelationAmbiguous(this)) return false;
+        const stages = this.observedRecords.filter(record =>
+            /^(?:Produced|Consuming)\s+.*\bhandshake message\b/i.test(record.message));
+        if (stages.length !== 1) return false;
+        const exchange = stages[0].message.match(TLS_KEY_EXCHANGE_MESSAGE);
+        return Boolean(exchange && /ClientKeyExchange$/i.test(exchange[2]));
+    }
+
     hasHandshakeContext() {
-        return (
+        return Boolean(
             this.sawClientHello ||
             this.sawServerHello ||
             this.initiatedByLocal ||
             this.initiatedByPeer ||
             this.sawHandshakeFinished ||
             this.sawCertRequest ||
-            this.failureReason || this.failureEvidence.some(evidence => evidence.key === 'socket_timeout')
+            this.failureReason || this.failureEvidence.some(evidence => evidence.key === 'socket_timeout') ||
+            (this.observedRecords.some(record => TLS_KEY_EXCHANGE_MESSAGE.test(record.message))
+                && !this.hasIsolatedClientKeyExchange())
         );
     }
 
     isRealHandshakeInteraction() {
-        // Keep partial key-exchange evidence without claiming a live connection.
+        // Retention and attribution are distinct. Even an isolated exchange
+        // stays in the report, with an unknown outcome.
         return this.hasHandshakeContext()
             || this.observedRecords.some(record => TLS_KEY_EXCHANGE_MESSAGE.test(record.message));
+    }
+
+    // After an isolated client exchange, a new ClientHello alone is not
+    // enough to attribute later Finished records. Require a fresh, ordered
+    // and direction-compatible hello/key-exchange sequence in the new group.
+    // This is still thread-based correlation, not a wire connection identity.
+    hasFreshClientKeyExchange() {
+        let clientAction = null, serverHello = false, clientExchange = false;
+        for (const { message } of this.observedRecords) {
+            const client = message.match(/^(Produced|Consuming) ClientHello\b/i);
+            if (client) {
+                clientAction = client[1].toLowerCase();
+                serverHello = false;
+                clientExchange = false;
+                continue;
+            }
+            const server = message.match(/^(Produced|Consuming) ServerHello\b/i);
+            if (server && clientAction && server[1].toLowerCase() !== clientAction) serverHello = true;
+            const exchange = message.match(TLS_KEY_EXCHANGE_MESSAGE);
+            if (exchange && serverHello && /ClientKeyExchange$/i.test(exchange[2])
+                && exchange[1].toLowerCase() === clientAction) clientExchange = true;
+            if (/^(?:Produced|Consuming) (?:client |server )?Finished handshake message\b|^Handshake (?:completed|finished)\b/i.test(message)) {
+                return clientExchange;
+            }
+        }
+        return clientExchange;
     }
 	
 	captureProducedClientCertificateSubject(text) {
@@ -490,8 +529,21 @@ export function splitIntoInteractionsFromLines(lines) {
     const result = [];
     const currentByThread = new Map();
     const records = readTlsRecords(lines);
+    const orphanBefore = new Map();
+    // Resolve a tentative isolated-record boundary before the next boundary
+    // or finalization, so uncertainty cannot be lost across several groups.
+    const reconcileOrphan = interaction => {
+        const prior = orphanBefore.get(interaction);
+        if (!prior) return;
+        orphanBefore.delete(interaction);
+        if (interaction.hasFreshClientKeyExchange()) return;
+        const warning = 'An isolated ClientKeyExchange precedes this ClientHello without a fresh direction-compatible key exchange; later handshake records may belong to the earlier connection.';
+        prior.markCorrelationAmbiguous(warning);
+        interaction.markCorrelationAmbiguous(warning);
+    };
     const finish = key => {
         const interaction = currentByThread.get(key);
+        if (interaction) reconcileOrphan(interaction);
         if (interaction?.isRealHandshakeInteraction()) result.push(interaction);
         currentByThread.delete(key);
     };
@@ -501,9 +553,11 @@ export function splitIntoInteractionsFromLines(lines) {
         let current = currentByThread.get(key);
         const clientHello = /^(?:Produced|Consuming|Legacy) ClientHello\b/.test(pl.msg);
         let boundaryWarning = null;
+        let isolatedPredecessor = null;
         if (clientHello && current?.hasAnyContent()) {
             if (current.sawClientHello && current.helloRetryPending && !current.sawHandshakeFinished && !current.failureReason) current.helloRetryPending = false;
             else {
+                reconcileOrphan(current);
                 // A JVM thread is not a connection ID. A new ClientHello cannot
                 // retire an unfinished handshake or make its later records attributable.
                 if (current.hasHandshakeContext()
@@ -512,12 +566,15 @@ export function splitIntoInteractionsFromLines(lines) {
                         ? 'A new legacy ClientHello follows an unresolved handshake; subsequent records have no reliable connection identity.'
                         : 'A new ClientHello shares a JVM thread with an unresolved handshake; subsequent records have no reliable connection identity.';
                     current.markCorrelationAmbiguous(boundaryWarning);
+                } else if (!current.hasHandshakeContext() && current.hasIsolatedClientKeyExchange()) {
+                    isolatedPredecessor = current;
                 }
                 finish(key);
                 current = null;
             }
         }
         if (!current) { current = new Interaction(); currentByThread.set(key, current); }
+        if (isolatedPredecessor) orphanBefore.set(current, isolatedPredecessor);
         if (boundaryWarning) current.markCorrelationAmbiguous(boundaryWarning, pl.format === 'legacy' ? 'ambiguous-legacy' : 'ambiguous-thread');
         current.observedRecords.push({
             message: pl.msg, epochMillis: pl.epochMillis, tsRaw: pl.tsRaw,

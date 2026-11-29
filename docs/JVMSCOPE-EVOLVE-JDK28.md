@@ -152,3 +152,11 @@ Ytterligare regressioner för grafen finns i [dependency-graph-view.test.js](../
 - **Tråddump:** byt main-trådens cpuTime=12000000 i jdk28-thread-join.txt till NaN, 1.5, tomt värde eller utanför signed long. Partial, fem trådar och två join-länkar; ackumulerad CPU okänd. 0 och -1 bevarar sina dokumenterade betydelser.
 
 Kör de riktade testerna för TDA (inklusive identity och temporal), TLS sequence-model, GC parser samt Codex thread-metrics och plugin. Verifiera också byggd frontend och paketerad VS Code/Codex innan merge. Regressionerna ska köras mot samma commit; detta avsnitt är ett acceptanskontrakt, inte ett påstående om genomförd fullständig testmatris.
+
+## Omgranskning av 5366415 · datum och två analysgränser
+
+- Knowledge Base: behåll artikelns verifieringsdatum 2026-11-29. Browser-testet använder metadata för virtual-threads och kontrollerar även det globala reservdatumet för artiklar utan override.
+- TLS: en tidigare grupp med både ServerKeyExchange och ClientKeyExchange utan avslut kan äga Finished som kommer efter nästa ClientHello. Båda grupperna ska vara unknown/ambiguous-thread; bevara källraderna 1–2 respektive 3–6. Codex visar även osäkra Finished-observationer på originalraderna 5–6. Undantaget för en ensam ClientKeyExchange gäller bara ett isolerat fragment och kräver en ny ordnad, riktningskompatibel hello/key-exchange-sekvens innan Finished kan stödja success. Detta är fortfarande trådbaserad korrelation, inte ett säkert anslutnings-ID.
+- GC: sammanfoga default.txt och satb.txt, vardera beskuren från Mode-raden. Två separata segment, generational på rad 1 och satb på rad 10, fyra händelser och tre pauser per segment. En ny init-mode efter aktivitet eller en upprepad mode skiljer segmenten, även när uptime-reset är mindre än en sekund. Återanvänd aldrig föregående segments metadata. Ett känt inkompatibelt collector-namn vid initiering ska fortfarande inte få Shenandoah-läge.
+
+Regressionstester: knowledge.spec.js (Pages, standalone, container), sequence-model.test.js, gc/parser.test.js och paketerade Codex plugin.test.mjs. Kör även de fyra tidigare reproduktionerna. Denna sektion beskriver acceptanskriterier, inte ett påstående att hela CI-matrisen har körts.

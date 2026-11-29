@@ -70,10 +70,12 @@ export function parseGcLog(input) {
     }
     newSession();
     const note=text=>{if(!warnings.includes(text)) warnings.push(text);};
-    function startSegment(repeatedHeader) {
-        const observedActivity = events.at(-1)?.session === session.id
+    function hasSegmentActivity() {
+        return events.at(-1)?.session === session.id
             || signals.at(-1)?.session === session.id || pending.size > 0;
-        if (repeatedHeader || observedActivity) {
+    }
+    function startSegment(repeatedHeader) {
+        if (repeatedHeader || hasSegmentActivity()) {
             if (events.at(-1)?.session !== session.id) {
                 note('A JVM segment contained no completed phases. Its startup metadata and signals are excluded from other segments.');
             }
@@ -155,27 +157,34 @@ export function parseGcLog(input) {
             const isInit = gcId === undefined && /\[\s*gc,init\s*\]/.test(prefix);
             const version = isInit && body.match(/^Version:\s*(\d[0-9A-Za-z.+_-]*)(?=\s|$)/);
             const collectorStart = gcId === undefined && /^Using (?:G1|Serial|Parallel|Shenandoah|The Z Garbage Collector|ZGC|Concurrent Mark Sweep)\b/.test(body);
+            const mode = isInit && body.match(/^Mode:\s*(?:Snapshot-At-The-Beginning \(SATB\)|(satb|generational|passive))\s*$/i);
             // Both header orders occur. A second header of the same kind is a
             // new start even when the earlier JVM recorded no completed phases.
             // A recognized mode is also startup evidence: a later Version
             // header cannot inherit an earlier init-only segment's mode.
             if (version) startSegment(session.runtimeVersion !== null || session.shenandoahMode !== null);
             if (collectorStart) startSegment(session.collector !== 'Unknown');
+            // An initialization Mode is immutable for a JVM run. Treat a
+            // repeated mode or a mode after recorded activity as a startup
+            // boundary even when the next cropped log has neither a banner
+            // nor a version and the uptime reset is smaller than 1 second.
+            // A conflicting mode during another collector's initialization
+            // is still ignored, not promoted to a Shenandoah segment.
+            if (mode && (session.collector === 'Shenandoah' || session.collector === 'Unknown' || hasSegmentActivity())) {
+                startSegment(session.shenandoahMode !== null);
+            }
             const clock = observeClock(clockOf(prefix));
             if (version) recordVersion(version[1], line);
             if (collectorStart) session.collector = family(body) || 'Unknown';
-            if (isInit && (session.collector === 'Shenandoah' || session.collector === 'Unknown')) {
+            if (mode && (session.collector === 'Shenandoah' || session.collector === 'Unknown')) {
                 // HotSpot's Shenandoah initialization emits these exact modes.
                 // A cropped log may omit Using Shenandoah but retain Mode.
-                const mode = body.match(/^Mode:\s*(?:Snapshot-At-The-Beginning \(SATB\)|(satb|generational|passive))\s*$/i);
-                if (mode) {
-                    if (session.collector === 'Unknown') {
-                        session.collector = 'Shenandoah';
-                        collectorFromMode = true;
-                    }
-                    session.shenandoahMode = mode[1]?.toLowerCase() || 'satb';
-                    session.shenandoahModeLine = line;
+                if (session.collector === 'Unknown') {
+                    session.collector = 'Shenandoah';
+                    collectorFromMode = true;
                 }
+                session.shenandoahMode = mode[1]?.toLowerCase() || 'satb';
+                session.shenandoahModeLine = line;
             }
             // Start records have no duration and must never count as another pause.
             if(/\[\s*gc,start\s*\]/.test(prefix) && typeOf(body,false)) {

@@ -260,3 +260,44 @@ test('mode-only startup metadata cannot leak into another startup; other collect
     assert.equal(zgc.collector, 'ZGC');
     assert.equal(zgc.shenandoahMode, null);
 });
+
+test('concatenated cropped Shenandoah initialization records split modes and physical GC source lines', () => {
+    const crop = filename => {
+        const lines = readFileSync(new URL(filename, shenandoahFixtures), 'utf8').trimEnd().split(/\r?\n/);
+        return lines.slice(lines.findIndex(l => /\bMode: /.test(l)));
+    };
+    const generational = crop('default.txt'), satb = crop('satb.txt');
+    const raw = [...generational, ...satb].join('\n');
+    const p = parseGcLog(raw);
+    assert.deepEqual(p.sessions.map(s => [s.collector, s.shenandoahMode, s.shenandoahModeLine]), [
+        ['Shenandoah', 'generational', 1], ['Shenandoah', 'satb', 10],
+    ]);
+    assert.deepEqual(p.sessions.map(s => analyzeGc(p, {session:s.id}).events.length), [4, 4]);
+    assert.deepEqual(p.sessions.map(s => analyzeGc(p, {session:s.id}).stats.pauses), [3, 3]);
+    assert.ok(p.events.filter(e => e.session === p.sessions[0].id).every(e => e.endLine < 10));
+    assert.ok(p.events.filter(e => e.session === p.sessions[1].id).every(e => e.line > 10));
+    assert.equal(p.events.length, 8);
+    assert.ok(p.warnings.some(w => w.includes('Multiple JVM segments')));
+    // Even identical modes denote separate initialization records.
+    const repeated = parseGcLog([...generational, ...generational].join('\n'));
+    assert.deepEqual(repeated.sessions.map(s => [s.shenandoahMode, s.shenandoahModeLine]), [['generational', 1], ['generational', 10]]);
+    assert.deepEqual(repeated.sessions.map(s => analyzeGc(repeated, {session:s.id}).stats.pauses), [3, 3]);
+});
+
+test('a mode header also separates init-only and previously active segments without carrying metadata forward', () => {
+    const mode = value => line(.005, 'Mode: ' + value, 'gc,init');
+    const gcPause = line(.010, 'GC(0) Pause Init Mark 0.008ms');
+    const p = parse(line(.004, 'Version: 28-beta+26-ea (release)', 'gc,init'), mode('generational'), mode('satb'), gcPause);
+    assert.equal(p.sessions.length, 1);
+    assert.equal(p.sessions[0].id, 1);
+    assert.equal(p.sessions[0].runtimeVersion, null);
+    assert.equal(p.sessions[0].shenandoahMode, 'satb');
+    assert.equal(p.sessions[0].shenandoahModeLine, 3);
+    const q = parse(gcPause, mode('generational'), gcPause);
+    assert.deepEqual(q.sessions.map(s => s.shenandoahMode), [null, 'generational']);
+    assert.deepEqual(q.sessions.map(s => analyzeGc(q, {session:s.id}).stats.pauses), [1, 1]);
+    const z = parse(line(.001, 'Using The Z Garbage Collector'), mode('generational'), gcPause);
+    assert.equal(z.sessions.length, 1);
+    assert.equal(z.sessions[0].collector, 'ZGC');
+    assert.equal(z.sessions[0].shenandoahMode, null);
+});

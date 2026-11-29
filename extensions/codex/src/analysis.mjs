@@ -1,6 +1,6 @@
 import { analyzeThreadDumpData } from '../../../frontend/assets/javautils/tda/analysis.js';
 import { analyzeTlsLog } from '../../../frontend/assets/javautils/tls-parser.js';
-import { MISSING_SERVER_CERTIFICATE_DIAGNOSTIC, TLS_KEY_EXCHANGE_MESSAGE } from '../../../frontend/assets/javautils/tls-core.js';
+import { MISSING_SERVER_CERTIFICATE_DIAGNOSTIC, TLS_KEY_EXCHANGE_MESSAGE, isTlsCorrelationAmbiguous } from '../../../frontend/assets/javautils/tls-core.js';
 import { tlsObservedSequence } from '../../../frontend/assets/javautils/tls-sequence-model.js';
 import { explainIssueSections } from '../../../frontend/assets/javautils/tls-explanations.js';
 import { parseGcLog, analyzeGc } from '../../../frontend/assets/javautils/gc/parser.js';
@@ -84,7 +84,9 @@ export function analyzeTls(captures, { offset = 0, limit = 10 } = {}) {
         const records = i.observedRecords || [];
         const last = records.at(-1);
         const evidence = records.filter(r => /fatal|exception|failed|failure|negotiated protocol/i.test(r.message)
-            || TLS_KEY_EXCHANGE_MESSAGE.test(r.message)).map(r => ({
+            || TLS_KEY_EXCHANGE_MESSAGE.test(r.message)
+            // These are raw observations, not connection-attributed stages.
+            || (isTlsCorrelationAmbiguous(i) && /^(?:Produced|Consuming) (?:client |server )?Finished handshake message\b/i.test(r.message))).map(r => ({
             startLine: r.sourceStart + r.prefixLength - 1, endLine: r.sourceStart + r.rawEnd - r.rawStart - 1, message: r.message,
         }));
         if (i.failureEvidence.some(e => e.key === 'fatal_missing_server_certificate')) {

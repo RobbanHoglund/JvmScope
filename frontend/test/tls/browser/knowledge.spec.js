@@ -126,11 +126,17 @@ test('knowledge home, local filters, version comparison and direct articles work
     await virtualArticle.click();
     await expect(page.locator('#knowledgeRoot h1')).toHaveText('Virtual threads, carriers and pinning');
     await page.reload();
-    await expect(page.locator('#knowledgeRoot')).toContainText(`Last source verification: ${VERIFIED_DATE}`);
+    const virtualMetadata=ARTICLES.find(article=>article.id==='virtual-threads');
+    expect(virtualMetadata.verifiedDate).toBeTruthy();
+    await expect(page.locator('#articleIntro')).toContainText(`Last source verification: ${virtualMetadata.verifiedDate}.`);
     await page.getByRole('link',{name:'← Knowledge base',exact:true}).click();
+    // Exercise the global fallback on actual articles without an override, as
+    // well as articles with their own independently verified source dates.
+    expect(ARTICLES.some(article=>!article.verifiedDate)).toBe(true);
     for(const article of ARTICLES) {
         await page.goto(`${appUrl}/knowledge/${article.id}.html`);
         await expect(page.locator('#knowledgeRoot h1')).toHaveText(article.title);
+        await expect(page.locator('#articleIntro')).toContainText(`Last source verification: ${article.verifiedDate||VERIFIED_DATE}.`);
         const icon=await page.locator('link[rel="icon"]').getAttribute('href');
         const iconUrl=new URL(icon,page.url());
         expect(iconUrl.href.startsWith(`${appUrl}/assets/`)).toBe(true);

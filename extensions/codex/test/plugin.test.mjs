@@ -788,3 +788,49 @@ test('packaged TDA keeps thread and join evidence for malformed CPU counters', a
         assert.equal(s.threadInventory.items.filter(t => t.threadJoin?.status === 'resolved').length, 2);
     }
 });
+
+test('packaged TLS does not assign an older partial key-exchange Finished pair to a newer ClientHello', async () => {
+    const messages = [
+        'Consuming ECDH ServerKeyExchange handshake message',
+        'Produced ECDHE ClientKeyExchange handshake message',
+        'Produced ClientHello handshake message',
+        'Consuming ServerHello handshake message',
+        'Produced client Finished handshake message',
+        'Consuming server Finished handshake message',
+    ];
+    const lines = messages.map((message, i) => 'javax.net.ssl|DEBUG|A|worker|2026-11-29 12:00:00.00' + (i + 1) + ' UTC|Handshake.java:1|' + message);
+    const filename = path.join(temporary, 'tls-partial-exchange-overlap.txt');
+    await writeFile(filename, lines.join('\n'));
+    const report = await call('analyze_tls_log', {path:filename});
+    assert.equal(report.status, 'partial');
+    assert.deepEqual(report.interactions.items.map(i => i.outcome), ['unknown', 'unknown']);
+    assert.deepEqual(report.interactions.items.map(i => i.correlationQuality), ['ambiguous-thread', 'ambiguous-thread']);
+    const [a,b] = report.interactions.items;
+    assert.deepEqual([a.startLine,a.endLine,b.startLine,b.endLine], [1,2,3,6]);
+    assert.deepEqual(a.evidence.items.map(e => e.startLine), [1,2]);
+    assert.deepEqual(b.evidence.items.filter(e => e.message.includes('Finished handshake message')).map(e => e.startLine), [5,6]);
+    assert.ok(report.interactions.items.every(i => i.correlationWarnings.length && i.direction === 'unknown'));
+    for (const i of [a,b]) for (const e of i.evidence.items) {
+        const source = await call('read_capture_lines', {path:filename,sha256:report.sources[0].sha256,startLine:e.startLine,endLine:e.endLine});
+        assert.ok(source.lines[0].text.endsWith(e.message));
+    }
+});
+
+test('packaged GC selects separate modes and pause counts in concatenated mode-only excerpts', async () => {
+    const crop = async name => {
+        const raw = await readFile(path.join(repo, 'frontend/test/gc/fixtures/jdk28-shenandoah', name), 'utf8');
+        const lines = raw.trimEnd().split(/\r?\n/);
+        return lines.slice(lines.findIndex(l => /\bMode: /.test(l)));
+    };
+    const filename = path.join(temporary, 'gc-concatenated-mode-excerpts.log');
+    await writeFile(filename, [...await crop('default.txt'), ...await crop('satb.txt')].join('\n'));
+    const first = await call('analyze_gc_log', {path:filename});
+    assert.deepEqual(first.sessions.map(s => [s.shenandoahMode,s.shenandoahModeLine]), [['generational',1],['satb',10]]);
+    assert.equal(first.selectedSession,first.sessions[0].id);
+    assert.equal(first.eventCount,4);
+    assert.equal(first.stats.pauses,3);
+    const second = await call('analyze_gc_log', {path:filename,session:first.sessions[1].id});
+    assert.equal(second.selectedSession,first.sessions[1].id);
+    assert.equal(second.eventCount,4);
+    assert.equal(second.stats.pauses,3);
+});
