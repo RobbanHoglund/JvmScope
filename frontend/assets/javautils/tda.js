@@ -1511,11 +1511,13 @@ function renderStats() {
         }
 
     const coverage = cpuCoverage(allThreads, selectedDumpIndex, cpuHot);
-    const metrics = [['Threads', total], ['Blocked', blocked], ['Deadlocked threads', deadlocked], ['CPU findings · selected snapshot', coverage.value]];
+    const metrics = [['Threads', total], ['Blocked', blocked], ['Deadlocked threads', deadlocked], ['CPU findings', coverage.value, true]];
     const expanded = UI.snapshotContext.querySelector('details')?.open;
     UI.statsSummary.innerHTML = `
-      <div class="tda-snapshot-metrics" aria-label="Selected snapshot totals">${metrics.map(([label,value]) =>
-        `<div><strong>${escapeHtml(String(value))}</strong><span>${escapeHtml(label)}</span></div>`).join('')}</div>`;
+      <div class="tda-snapshot-metrics" aria-label="Selected snapshot totals">${metrics.map(([label, value, showScope]) =>
+        `<div><strong>${escapeHtml(String(value))}</strong><span>${escapeHtml(label)}${showScope
+            ? `<span class="tda-cpu-scope-wide"> · selected snapshot</span><span class="tda-cpu-scope-narrow"> · D${selectedDumpIndex + 1}</span>`
+            : ''}</span></div>`).join('')}</div>`;
     UI.snapshotContext.innerHTML = `
       <details class="tda-snapshot-details" ${expanded ? 'open' : ''}>
         <summary>Snapshot context &amp; coverage</summary>
