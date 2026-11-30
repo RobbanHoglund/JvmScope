@@ -398,10 +398,10 @@
 					</div>
 				</summary>
 
-				<div class="cpu-timeline-card">
+				<section class="cpu-timeline-card" tabindex="-1" aria-labelledby="cpuTimelineTitle" aria-describedby="cpuTimelineSummary">
 					<div class="thread-state-chart-header cpu-timeline-header">
 						<div>
-							<div class="thread-state-chart-title">Thread CPU timeline</div>
+							<div id="cpuTimelineTitle" class="thread-state-chart-title">Thread CPU timeline</div>
 							<div class="thread-state-chart-subtitle">Average thread CPU during each sampled interval · whole capture</div>
 						</div>
 						<div class="cpu-timeline-controls">
@@ -424,9 +424,9 @@
 						aria-live="polite" aria-atomic="true"></output>
 					<div class="tda-cpu-selection"><output id="cpuTimelineSelection" aria-live="polite">Select a thread to inspect its intervals.</output><button type="button" id="cpuTimelineClear" class="btn btn-sm" disabled>Clear selection</button></div>
 					<div id="cpuTimelineChart" class="cpu-timeline-chart"></div>
-					<p class="hint-muted">Intervals are equally spaced, not a continuous time axis. Gaps mean unavailable evidence. Select a thread below to highlight it; click a point to open its ending snapshot.</p>
+					<p class="hint-muted cpu-timeline-help">Intervals are equally spaced, not a continuous time axis. Gaps mean unavailable evidence. Select a thread below to highlight it; click a point to open its ending snapshot.</p>
 					<div id="cpuTimelineLegend" class="cpu-timeline-legend"></div>
-				</div>
+				</section>
 
 				<div class="thread-state-chart-grid">
 					<div class="thread-state-chart-card">
@@ -451,8 +451,7 @@
 						<div class="thread-state-chart-header">
 							<div>
 								<div class="thread-state-chart-title">Cumulative CPU time</div>
-								<div class="thread-state-chart-subtitle">Bucketed JVM CPU
-									counters for the selected snapshot</div>
+								<div id="cpuTimeCoverage" class="thread-state-chart-subtitle"></div>
 							</div>
 						</div>
 
@@ -525,7 +524,6 @@
 				</summary>
 
 				<div class="dependency-graph-surface">
-                    <section id="blockingPatternView" class="blocking-pattern-view" aria-label="Blocking pattern progression"></section>
 					<div class="dependency-graph-toolbar" role="toolbar" aria-label="Dependency graph controls">
                         <button id="contentionGraphReturn" class="btn btn-sm" type="button" hidden>← Back to lock contention</button>
                         <button id="rawDumpReturn" class="btn btn-sm" type="button" hidden>← Back to raw dump</button>
@@ -635,7 +633,7 @@
 							<label class="dependency-graph-check is-resource-relation"><input id="dependencyGraphShowHolds" type="checkbox" checked /> Holds</label>
 							<label class="dependency-graph-check is-resource-relation"><input id="dependencyGraphShowAwaits" type="checkbox" /> Notifications</label>
 							<label class="dependency-graph-check"><input id="dependencyGraphShowMounts" type="checkbox" /> VT mounts</label>
-							<label class="dependency-graph-check"><input id="dependencyGraphShowEdgeLabels" type="checkbox" /> Edge labels</label>
+							<label class="dependency-graph-check"><input id="dependencyGraphShowEdgeLabels" type="checkbox" /> Other edge labels</label>
 						</div>
 					</div>
 
@@ -659,7 +657,7 @@
 					</div>
 
 					<div id="dependencyGraphMetrics" class="dependency-graph-metrics" aria-label="Dependency graph summary"></div>
-                    <p class="dependency-graph-reading-guide">Read arrows as thread → resource → observed owner. A thread can both wait and own. Resource labels show visible / total waiters (W).</p>
+                    <p id="dependencyGraphReadingGuide" class="dependency-graph-reading-guide"></p>
 
 					<div class="dependency-graph-workspace">
 						<div id="dependencyGraphStage" class="dependency-graph-stage" tabindex="0"
@@ -709,6 +707,7 @@
 							Solid arrows show waits; dashed arrows show ownership or initialization. Red marks JVM-confirmed deadlock evidence. Counts refer to this snapshot; type and relation filters can hide parts of a cycle.
 						</div>
 					</div>
+                    <section id="blockingPatternView" class="blocking-pattern-view" aria-label="Blocking pattern progression"></section>
 				</div>
 			</details>
 		</section>

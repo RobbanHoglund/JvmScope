@@ -1198,6 +1198,9 @@ test('TDA overview fits the viewport without brand overlap and expanded evidence
         });
         expect(boxes).toEqual({overlap:false,overflow:false});
         expect((await host.page.locator('.tda-priority').boundingBox()).y).toBeLessThan(650);
+        const cpuScope = host.page.locator(width <= 800 ? '.tda-cpu-scope-narrow' : '.tda-cpu-scope-wide');
+        await expect(cpuScope).toBeVisible();
+        await expect(cpuScope).toContainText(width <= 800 ? 'D1' : 'selected snapshot');
     }
     await host.page.setViewportSize({width:1366,height:900});
     await expect(host.page.locator('#deadlockPanel .deadlock-panel-details')).toHaveAttribute('open','');

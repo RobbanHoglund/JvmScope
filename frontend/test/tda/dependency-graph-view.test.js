@@ -260,11 +260,13 @@ test('JDK 28 direct Thread.join edges stay visible in both default projections a
         const compact = view.projectionData();
         assert.equal(compact.edges.filter(e => e.joinEvidence).length, 30);
         assert.equal(compact.meta.hiddenJoinCount, 10);
+        assert.equal(compact.joinChain, null);
         assert.ok(compact.edges.every(e => !e.confirmedDeadlock));
         view.options.density = 'complete';
         const complete = view.projectionData();
         assert.equal(complete.edges.filter(e => e.joinEvidence).length, 40);
         assert.equal(complete.meta.hiddenJoinCount, 0);
+        assert.equal(complete.joinChain, null);
     }
     view.options.view = 'resource';
     view.options.showWaits = false;
@@ -284,4 +286,11 @@ test('direct mutual join links show observed cycles in resource and dependency v
     assert.equal(graph.metrics.observedDependencyCycleCount, 1);
     assert.equal(graph.metrics.confirmedDeadlockCycleCount, 0);
     assert.ok([...graph.resourceEdges, ...graph.dependencyEdges].every(e => e.observedCycle && !e.confirmedDeadlock));
+    const view = createThreadDependencyGraphView();
+    view.model = graph;
+    view.fullNodeById = new Map(graph.nodes.map(node => [node.id, node]));
+    for (const mode of ['resource', 'dependency']) {
+        view.options.view = mode;
+        assert.equal(view.projectionData().joinChain, null);
+    }
 });

@@ -3,7 +3,7 @@ import { createThreadNavigation } from './host/navigation-model.js';
 import { createAiAnalysisView } from './ai-analysis-view.js';
 import { threadSelectionAiEvidence, threadAiSnapshotOptions } from './tda/ai-evidence-selection.js';
 import { describeLockCoverage } from './tda/lock-coverage.js';
-import { cpuCoverage, compactSnapshotTime } from './tda/presentation.js';
+import { cpuCoverage, compactSnapshotTime, hasReliableCpuRate } from './tda/presentation.js';
 import './tda/triage.css';
 import { deadlockDiagrams, renderRelationshipDiagram, classInitializationDiagram, contentionDiagram } from './tda/relationship-diagram.js';
 import { createRelationshipDiagramsView } from './tda/relationship-diagram-view.js';
@@ -19,7 +19,7 @@ import { THREAD_EXAMPLES, readExample } from './example-catalog.js';
 import { createExamplePicker } from './example-picker.js';
 // JvmScope · Java Thread Dump Analyzer
 
-import { observedVirtualThreadIds } from './tda/dump-to-file.js';
+import { observedVirtualThreadIds, threadJoinSummary } from './tda/dump-to-file.js';
 import { getChartFilterView, getChartLegendItemView } from './tda/chart-filter-view.js';
 import { renderContentionTable, isConfirmedContentionDeadlock } from './tda/contention-view.js';
 import { buildCpuTimelineModel, buildSnapshotTickIndexes } from './tda/cpu-timeline.js';
@@ -150,6 +150,7 @@ const UI = {
     openThreadStateChartBtn: document.getElementById('openThreadStateChartBtn'),
     cpuTimeChart: document.getElementById('cpuTimeChart'),
     cpuTimeLegend: document.getElementById('cpuTimeLegend'),
+    cpuTimeCoverage: document.getElementById('cpuTimeCoverage'),
     cpuTimelineChart: document.getElementById('cpuTimelineChart'),
     cpuTimelineLegend: document.getElementById('cpuTimelineLegend'),
     cpuTimelineSummary: document.getElementById('cpuTimelineSummary'),
@@ -1327,6 +1328,7 @@ function stateBadge(state) {
 
 function renderTableRows() {
     const view = getPageSlice(filtered);
+    const hasThreadJoins = allThreads.some((thread) => thread.threadJoin);
 
     UI.tbody.innerHTML = view
         .map((t) => {
@@ -1336,6 +1338,10 @@ function renderTableRows() {
             const elapsed = fmtElapsed(t.elapsedS);
             const displayIndex = t._displayIndex ?? t.index ?? '—';
             const threadName = t.threadName ?? '—';
+            const jvmId = hasThreadJoins && t.jvmId != null ? `#${t.jvmId}` : '';
+            const join = t.threadJoin;
+            const joinTarget = threadJoinSummary(join);
+            const joinDescription = join?.status === 'resolved' ? `Waiting for termination of ${joinTarget}` : joinTarget;
             const stateText = t.stateText || '—';
             const topFrameText = t.topFrame || '—';
             const stackFrames = t.stackFrames ?? 0;
@@ -1348,6 +1354,7 @@ function renderTableRows() {
 
             const threadTooltipParts = [
                 threadName,
+                jvmId ? `JVM thread ID ${jvmId}` : null,
                 t.javaState ? `State: ${t.javaState}` : null,
                 t.nativeIdDec != null ? `nid: ${t.nativeIdDec}` : null,
                 t.topFrame ? `Top: ${t.topFrame}` : null
@@ -1382,15 +1389,19 @@ function renderTableRows() {
             return `
                 <tr class="thread-details-row ${rowClass}"
                     data-source-key="${escapeAttr(t.sourceKey)}" tabindex="0"
-                    aria-label="${escapeAttr(`Open details for ${threadName}`)}">
+                    aria-label="${escapeAttr(`Open details for ${threadName}${jvmId ? ` (${jvmId})` : ''}`)}">
                   <td class="right thread-metadata"${tooltipAttr(displayIndex)}>${escapeHtml(displayIndex)}</td>
 
 				  <td>
 				    <div class="thread-cell">
-				      <span class="mono thread-cell-name has-tooltip"${tooltipAttr(threadTooltip)}>${escapeHtml(threadName)}</span>
+				      <div class="tda-thread-identity">
+				        <span class="mono thread-cell-name has-tooltip"${tooltipAttr(threadTooltip)}>${escapeHtml(threadName)}</span>
+				        ${jvmId ? `<span class="mono tda-thread-id">${escapeHtml(jvmId)}</span>` : ''}
+				      </div>
+                      ${join ? `<span class="tda-join-wait">Thread.join() · ${escapeHtml(joinDescription)}</span>` : ''}
                                             ${threadChangeBadge(t)}
                       <div class="thread-diagnostic-summary">
-                        ${scenarioBadge(t)}
+                        ${join && t.scenarioKey === 'object-wait' ? '' : scenarioBadge(t)}
                         ${seriesDiagnosticBadge(t)}
                       </div>
                       ${findingBadges(t)}
@@ -1500,11 +1511,13 @@ function renderStats() {
         }
 
     const coverage = cpuCoverage(allThreads, selectedDumpIndex, cpuHot);
-    const metrics = [['Threads', total], ['Blocked', blocked], ['Deadlocked threads', deadlocked], ['CPU findings', coverage.value]];
+    const metrics = [['Threads', total], ['Blocked', blocked], ['Deadlocked threads', deadlocked], ['CPU findings', coverage.value, true]];
     const expanded = UI.snapshotContext.querySelector('details')?.open;
     UI.statsSummary.innerHTML = `
-      <div class="tda-snapshot-metrics" aria-label="Selected snapshot totals">${metrics.map(([label,value]) =>
-        `<div><strong>${escapeHtml(String(value))}</strong><span>${escapeHtml(label)}</span></div>`).join('')}</div>`;
+      <div class="tda-snapshot-metrics" aria-label="Selected snapshot totals">${metrics.map(([label, value, showScope]) =>
+        `<div><strong>${escapeHtml(String(value))}</strong><span>${escapeHtml(label)}${showScope
+            ? `<span class="tda-cpu-scope-wide"> · selected snapshot</span><span class="tda-cpu-scope-narrow"> · D${selectedDumpIndex + 1}</span>`
+            : ''}</span></div>`).join('')}</div>`;
     UI.snapshotContext.innerHTML = `
       <details class="tda-snapshot-details" ${expanded ? 'open' : ''}>
         <summary>Snapshot context &amp; coverage</summary>
@@ -1843,6 +1856,11 @@ function renderSmartAnalysisPanel() {
     const coverage = smartAnalysis.coverage || {};
     const limitations = (smartAnalysis.limitations || []).map((limitation) =>
         `<li>${escapeHtml(limitation)}</li>`).join('');
+    const limitationsMarkup = limitations ? `
+      <details class="smart-analysis-limitations">
+        <summary>Analysis limitations (${escapeHtml(String(smartAnalysis.limitations.length))})</summary>
+        <ul>${limitations}</ul>
+      </details>` : '';
     const findings = (smartAnalysis.findings || []).map(renderSmartAnalysisFinding).join('');
     const hasMaterialFindings = Number(counts.total || 0) > 0;
 
@@ -1852,27 +1870,27 @@ function renderSmartAnalysisPanel() {
         ? `${deadlocks.length} JVM-reported cycles · ${allThreads.filter(thread => thread.isDeadlocked).length} mapped thread blocks`
         : priority?.summary || smartAnalysis.summary;
     UI.smartAnalysisPanelBody.innerHTML = `
-      <div class="tda-priority" data-severity="${escapeAttr(priority?.severity || 'info')}">
+      <div class="tda-priority${hasMaterialFindings ? '' : ' is-clear'}" data-severity="${escapeAttr(priority?.severity || 'info')}">
         <div>
           <p class="tda-eyebrow">${priority ? 'Start here' : 'Analysis coverage'} · Snapshot ${selectedDumpIndex + 1} of ${parsedDumps.length}</p>
           <h2>${priority ? AI_ICONS[({critical: 'critical', high: 'warning', medium: 'important', info: 'note'})[priority.severity] || 'note'] : ''}${escapeHtml(priority?.title || 'No configured material findings')}</h2>
-          <p>${escapeHtml(prioritySummary)}</p>
+          ${hasMaterialFindings ? `<p>${escapeHtml(prioritySummary)}</p>` : ''}
         </div>
         ${graphPanelId || priority?.threads?.length ? `<div class="tda-priority-action">
           ${graphPanelId ? `<button type="button" class="btn btn-accent smart-analysis-graph-btn" aria-controls="${graphPanelId}">Show graph</button>` : ''}
           ${priority?.threads?.length ? `<button type="button" class="btn ${graphPanelId ? '' : 'btn-accent'} smart-analysis-focus-btn" data-smart-finding-id="${escapeAttr(priority.id)}">Inspect ${priority.threads.length} thread${priority.threads.length === 1 ? '' : 's'}</button><small>Existing table filters still apply</small>` : ''}
         </div>` : ''}
       </div>
-      <details class="smart-analysis-details">
+      ${hasMaterialFindings ? `<details class="smart-analysis-details">
         <summary class="smart-analysis-summary app-section-summary">
           <div class="app-section-summary-inner">
             <div class="app-section-summary-title">All findings (${counts.total || 0})</div>
             <div class="app-section-summary-subtitle">${escapeHtml(smartAnalysis.headline)}</div>
           </div>
-          <div class="smart-analysis-counts">${countPills || '<span class="smart-analysis-count smart-analysis-count-clear">NO MATERIAL FINDINGS</span>'}</div>
+          <div class="smart-analysis-counts">${countPills}</div>
         </summary>
         <div class="smart-analysis-body">
-          <div class="smart-analysis-overview ${hasMaterialFindings ? 'has-findings' : 'is-clear'}">
+          <div class="smart-analysis-overview has-findings">
             <div>
               <p>${escapeHtml(smartAnalysis.summary)}</p>
             </div>
@@ -1883,19 +1901,10 @@ function renderSmartAnalysisPanel() {
               <span>${escapeHtml(String(coverage.measuredAllocationRates || 0))} allocation rates</span>
             </div>
           </div>
-          ${findings ? `<div class="smart-analysis-grid">${findings}</div>` : `
-            <div class="smart-analysis-empty">
-              No configured material problem is supported by the available evidence in this snapshot.
-            </div>
-          `}
-          ${limitations ? `
-            <details class="smart-analysis-limitations">
-              <summary>Analysis limitations (${escapeHtml(String(smartAnalysis.limitations.length))})</summary>
-              <ul>${limitations}</ul>
-            </details>
-          ` : ''}
+          <div class="smart-analysis-grid">${findings}</div>
+          ${limitationsMarkup}
         </div>
-      </details>
+      </details>` : limitationsMarkup ? `<div class="smart-analysis-body">${limitationsMarkup}</div>` : ''}
     `;
 }
 
@@ -2144,11 +2153,16 @@ function renderThreadStateCharts() {
     renderThreadStatePieChart(UI.threadStateChartLarge, UI.threadStateLegendLarge, 320);
 
     const cpuData = getCpuDistribution(allThreads);
+    const cpuCount = cpuData.reduce((sum, bucket) => sum + bucket.count, 0);
+    const noCpuCount = allThreads.length - cpuCount;
+    UI.cpuTimeCoverage.textContent = `${cpuCount} of ${allThreads.length} ${allThreads.length === 1 ? 'thread' : 'threads'} shown.`
+        + (noCpuCount === 1 ? ' 1 thread has no usable CPU counter.'
+            : noCpuCount ? ` ${noCpuCount} threads have no usable CPU counters.` : '');
     renderDistributionPie(
         UI.cpuTimeChart,
         UI.cpuTimeLegend,
         cpuData,
-        cpuData.reduce((sum, x) => sum + x.count, 0),
+        cpuCount,
         'threads',
         190,
         'cpu',
@@ -2203,6 +2217,19 @@ function renderCpuTimelineChart() {
     const summary = UI.cpuTimelineSummary;
     if (!container || !legend || !summary) return;
     if (activeTooltipTarget && container.contains(activeTooltipTarget)) hideAppTooltip();
+
+    const needsAnotherSnapshot = parsedDumps.length < 2;
+    const card = container.closest('.cpu-timeline-card');
+    card.classList.toggle('is-compact', needsAnotherSnapshot);
+    card.classList.toggle('is-single-interval', parsedDumps.length === 2);
+    container.replaceChildren();
+    legend.replaceChildren();
+    if (needsAnotherSnapshot) {
+        summary.textContent = parsedDumps.length === 1
+            ? 'One snapshot loaded. At least two correlated snapshots with CPU counters are required.'
+            : '';
+        return;
+    }
     if (typeof d3 === 'undefined') return;
 
     const cached = cpuTimelineModelCache;
@@ -2228,10 +2255,11 @@ function renderCpuTimelineChart() {
             model,
         };
     }
-    container.innerHTML = '';
-    legend.innerHTML = '';
-    container.closest('.cpu-timeline-card')?.classList.remove('hidden');
     const hasTimelineFilter = Boolean(model.query);
+    if (model.intervals.length === 1) {
+        renderSingleCpuInterval(container, summary, model);
+        return;
+    }
     let summaryText = 'No measured CPU series are available';
     if (model.availableSeriesCount) {
         summaryText = `${model.visibleSeriesCount} of ${model.availableSeriesCount} measured thread series`;
@@ -2242,10 +2270,6 @@ function renderCpuTimelineChart() {
     document.getElementById('cpuTimelineSelection').textContent = 'Select a thread to inspect its measured intervals.';
     document.getElementById('cpuTimelineClear').disabled = !model.selectedSeriesKey;
 
-    if (model.snapshots.length < 2) {
-        container.innerHTML = '<div class="thread-state-empty">At least two correlated snapshots with CPU counters are required.</div>';
-        return;
-    }
     if (!model.series.length) {
         container.innerHTML = hasTimelineFilter
             ? '<div class="thread-state-empty">No measured CPU series match the current filter.</div>'
@@ -2372,6 +2396,51 @@ function renderCpuTimelineChart() {
     updateCpuTimelineEmphasis();
 }
 
+function renderSingleCpuInterval(container, summary, model) {
+    const interval = model.intervals[0];
+    const endingThreads = parsedDumps[interval.dumpIndex].threads;
+    const missingByReason = new Map();
+    let missingCount = 0;
+    for (const thread of endingThreads) {
+        if (hasReliableCpuRate(thread)) continue;
+        missingCount++;
+        const reason = thread.cpuIntervalReason || (thread.cpuDeltaStatus === 'computed'
+            ? 'Only an estimated rate is available' : cpuDeltaStatusLabel(thread.cpuDeltaStatus));
+        const group = missingByReason.get(reason) || { firstName: thread.threadName, count: 0 };
+        group.count++;
+        missingByReason.set(reason, group);
+    }
+    const matchingText = model.query && !model.availableSeriesCount
+        ? ' No measured CPU series match the current filter.'
+        : model.visibleSeriesCount < model.measuredSeriesCount
+            ? ` Showing ${model.visibleSeriesCount} measured threads.` : '';
+    const selectionText = selectedDumpIndex === 0 ? ' D1 is selected and has no preceding CPU interval.' : ' D2 is selected.';
+    summary.textContent = `${interval.shortLabel} · ${endingThreads.length - missingCount} of ${endingThreads.length} threads in D2 have reliable CPU rates.${selectionText}${matchingText}`;
+
+    const rows = model.series.map((series) => {
+        const point = series.points[0];
+        const label = point.jvmId == null ? point.threadName : `${point.threadName} #${point.jvmId}`;
+        const rate = fmtCpuRate(point.ratePercent);
+        return `<tr><th scope="row"><button type="button" class="tda-cpu-interval-thread has-tooltip"
+          data-timeline-series-key="${escapeAttr(series.seriesKey)}" data-timeline-dump-index="${point.dumpIndex}"
+          data-tooltip-format="cpu-timeline" data-tooltip="${escapeAttr(`${label} · ${rate} CPU`)}"
+          aria-describedby="appTooltip" aria-label="${escapeAttr(`${label}, ${rate} CPU. Open ending snapshot D2.`)}">${escapeHtml(label)}</button></th>
+          <td>${escapeHtml(rate)}</td></tr>`;
+    }).join('');
+    const missing = [...missingByReason].map(([reason, group]) =>
+        `<li>${escapeHtml(group.count === 1 ? group.firstName || 'Unnamed thread' : `${group.count} threads`)} · ${escapeHtml(reason)}</li>`).join('');
+    container.innerHTML = `
+      ${rows ? `<table class="tda-cpu-ranking tda-cpu-interval-ranking">
+        <caption class="sr-only">Threads ranked by average CPU during ${interval.shortLabel}</caption>
+        <thead><tr><th scope="col">Thread</th><th scope="col">Average CPU</th></tr></thead><tbody>${rows}</tbody>
+      </table>` : model.query ? '' : '<p>No exact adjacent thread snapshots have reliable CPU rates. Coarse estimates remain in thread details.</p>'}
+      ${missing ? `<ul class="tda-cpu-missing" aria-label="Unavailable CPU rates">${missing}</ul>` : ''}`;
+    d3.select(container).selectAll('.tda-cpu-interval-thread').data(model.series.map((series) => series.points[0]))
+        .on('click', function (event, point) {
+            activateCpuTimelinePoint(container, this.dataset.timelineSeriesKey, point.dumpIndex);
+        });
+}
+
 function updateCpuTimelineEmphasis(previewKey = '') {
     const groups = [...(UI.cpuTimelineChart?.querySelectorAll('.cpu-timeline-series') || [])];
     const requestedKey = previewKey || cpuTimelineState.selectedSeriesKey;
@@ -2407,15 +2476,17 @@ function activateCpuTimelinePoint(container, seriesKey, dumpIndex) {
     updateCpuTimelineEmphasis();
     if (!navigateToDump('direct', dumpIndex)) return;
 
-    const points = [...container.querySelectorAll('.cpu-timeline-point')];
+    const points = [...container.querySelectorAll('.cpu-timeline-point, .tda-cpu-interval-thread')];
     const replacement = points.find((point) => (
         point.dataset.timelineSeriesKey === seriesKey
         && Number(point.dataset.timelineDumpIndex) === dumpIndex
     ));
     if (!replacement) return;
 
-    points.forEach((point) => point.setAttribute('tabindex', '-1'));
-    replacement.setAttribute('tabindex', '0');
+    if (replacement.matches('.cpu-timeline-point')) {
+        points.forEach((point) => point.setAttribute('tabindex', '-1'));
+        replacement.setAttribute('tabindex', '0');
+    }
     replacement.focus();
 }
 
@@ -4736,7 +4807,8 @@ document.getElementById('jumpToCpu').addEventListener('click', () => {
     const card = UI.cpuTimelineChart.closest('.cpu-timeline-card');
     card.closest('details').open = true;
     card.scrollIntoView({block: 'start'});
-    document.getElementById('cpuTimelineSearch').focus({preventScroll: true});
+    const focusTarget = parsedDumps.length < 2 ? card : UI.cpuTimelineSearch;
+    focusTarget.focus({preventScroll: true});
 });
 for (const [buttonId, panel] of [
     ['jumpToDeadlocks', UI.deadlockPanel],

@@ -31,7 +31,53 @@ test('JDK 28 EA file example shows measured CPU and missing virtual CPU side by 
     await page.locator('#chooseExampleBtn').click();
     await page.locator('[data-example-id="tda-java28-file-cpu"]').click();
     await expect(page.locator('#dumpSelect option')).toHaveCount(2);
-    await page.locator('#dumpSelect').selectOption('1');
+    const findings = page.locator('#smartAnalysisPanel');
+    await expect(findings.getByRole('heading', { name: 'No configured material findings' })).toHaveCount(1);
+    await expect(findings.getByText('All findings (0)', { exact: true })).toHaveCount(0);
+    const limitations = findings.getByText(/Analysis limitations/);
+    await expect(limitations).toBeVisible();
+    await limitations.click();
+    await expect(findings).toContainText('This is the first snapshot');
+    await expect(page.locator('#statsSummary')).toContainText('CPU findings · selected snapshot');
+
+    await page.locator('#jumpToGraph').click();
+    const graph = page.locator('#dependencyGraphPanel');
+    const graphStage = graph.locator('#dependencyGraphStage');
+    await expect(graph.locator('#dependencyGraphMetrics')).toContainText('2 waits without an observed owner');
+    await expect(graph.locator('#dependencyGraphSubtitle')).toContainText('0 thread-to-thread dependencies');
+    const ownerLabels = graphStage.locator('.dependency-graph-node-sub-label').filter({
+        hasText: 'Synchronizer · Owner not observed',
+    });
+    await expect(ownerLabels).toHaveCount(2);
+    for (const label of await ownerLabels.all()) await expect(label).toBeVisible();
+    expect((await graphStage.boundingBox()).height).toBeLessThan(360);
+    await expect(graphStage.locator('.dependency-graph-edge-hold')).toHaveCount(0);
+    const latch = graphStage.getByRole('button', { name: /CountDownLatch\$Sync@682a0b20; owner not observed/ });
+    await latch.focus();
+    await page.keyboard.press('Enter');
+    await expect(graph.locator('#dependencyGraphInspector')).toContainText('java.util.concurrent.CountDownLatch$Sync@682a0b20');
+
+    await page.locator('#jumpToCpu').click();
+    const cpu = page.locator('#cpuTimelineChart');
+    const summary = page.locator('#cpuTimelineSummary');
+    const rows = cpu.locator('tbody tr');
+    await expect(summary).toContainText('D1→D2 · 9 of 10 threads in D2 have reliable CPU rates');
+    await expect(summary).toContainText('D1 is selected and has no preceding CPU interval');
+    await expect(cpu.locator('svg')).toHaveCount(0);
+    await expect(rows).toHaveCount(9);
+    await expect(rows.first()).toContainText('example-cpu-worker');
+    await expect(rows.first()).toContainText('99.91%');
+    await expect(rows.nth(1)).toContainText('main');
+    await expect(cpu.getByRole('cell', { name: '0.00%', exact: true })).toHaveCount(7);
+    await expect(cpu.getByRole('list', { name: 'Unavailable CPU rates' })).toContainText(
+        'example-"quoted"-virtual · CPU counter unavailable');
+    await page.locator('#cpuTimelineSearch').fill('example-cpu-worker');
+    await expect(rows).toHaveCount(1);
+    await expect(summary).toContainText('9 of 10 threads');
+    await rows.first().getByRole('button').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#dumpSelect')).toHaveValue('1');
+    await expect(summary).toContainText('D2 is selected');
     const cpuFact = label => page.locator('.thread-details-fact').filter({ hasText: label });
     await page.locator('#searchInput').fill('example-cpu-worker');
     await page.locator('#threadTableBody').getByText('example-cpu-worker', { exact: true }).click();
