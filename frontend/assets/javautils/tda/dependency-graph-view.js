@@ -15,6 +15,9 @@ import {
     threadMatchesHighlightMode,
 } from './dependency-graph-visibility.js';
 
+const JOIN_ARROW_MEANING = 'waits for termination';
+const JOIN_READING_GUIDE = 'A Thread.join() arrow means the source thread is waiting for the target thread to terminate.';
+
 const EXPORT_STYLES = `
   .hidden{display:none!important}
 .dependency-graph-svg.labels-none .dependency-graph-node-label,
@@ -30,7 +33,7 @@ const EXPORT_STYLES = `
   opacity: 0;
 }
 
-.dependency-graph-svg:not(.show-edge-labels) .dependency-graph-edge-label {
+.dependency-graph-svg:not(.show-edge-labels) .dependency-graph-edge-label:not(.is-join) {
   display: none;
 }
 
@@ -51,6 +54,8 @@ const EXPORT_STYLES = `
   .dependency-graph-edge.is-confirmed-deadlock{stroke:#df7682;stroke-width:2.4;stroke-opacity:1}
   .dependency-graph-edge.is-observed-cycle:not(.is-confirmed-deadlock){stroke:#ff78dc;stroke-width:2.45}
   .dependency-graph-edge-label{fill:#dbeafe;stroke:#050912;stroke-width:3;paint-order:stroke;font:800 8.5px ui-monospace,monospace;text-anchor:middle}
+  .dependency-graph-edge-label.is-join{font:600 12px system-ui}
+  .dependency-graph-edge-label .join-meaning{font-size:11px;font-weight:500}
   .dependency-graph-node-halo{fill:rgba(87,161,255,.08);stroke:rgba(129,184,255,.24);stroke-width:1}
   .dependency-graph-node-core{fill:#4c78b7;stroke:rgba(235,244,255,.82);stroke-width:1.25}
   .dependency-graph-node-thread.state-runnable .dependency-graph-node-core{fill:#325e4e;stroke:#79d6ad}
@@ -257,17 +262,33 @@ function nodeSymbol(node) {
     return 'T';
 }
 
+function nodeIdentity(node, name = node.label) {
+    return node.type === 'thread' && node.jvmId != null ? `${name} #${node.jvmId}` : name;
+}
+
 function nodeLabel(node) {
     if (node.type === 'lock') {
         return node.resourceKind === 'class-initialization'
             ? truncate(text(node.className || node.label).split(/[.$]/).pop(), 31)
             : shortLockId(node.lockId);
     }
-    return truncate(node.label, 31);
+    return nodeIdentity(node, truncate(node.label, 31));
+}
+
+function ownerNotObserved(node) {
+    return node.type === 'lock' && node.waiterIds.length > 0 && node.ownerIds.length === 0;
 }
 
 function nodeSubLabel(node) {
     if (node.type === 'lock') {
+        if (ownerNotObserved(node)) {
+            const kind = {
+                'class-initialization': 'Class initialization',
+                synchronizer: 'Synchronizer',
+                mixed: 'Mixed resource',
+            }[node.resourceKind] || 'Monitor';
+            return `${kind} · Owner not observed`;
+        }
         if (node.resourceKind === 'class-initialization') {
             const totalWaiters = node.waiterIds?.length || 0;
             const visibleWaiters = node._visibleWaiterCount ?? totalWaiters;
@@ -304,7 +325,7 @@ function nodeRadius(node) {
 function edgeLabel(edge) {
     if (edge.type === 'dependency') {
         if (edge.confirmedDeadlock) return edge.locks?.length === 1 ? `DEADLOCK · ${compactLockId(edge.locks[0].lockId)}` : 'DEADLOCK';
-        if (edge.joinEvidence) return 'THREAD.JOIN';
+        if (edge.joinEvidence) return 'Thread.join()';
         if (edge.className) return 'CLASS INIT';
         if (edge.locks?.length === 1) return shortLockId(edge.locks[0].lockId);
         return edge.locks?.length ? `${edge.locks.length} locks` : 'depends on';
@@ -315,6 +336,30 @@ function edgeLabel(edge) {
     if (edge.type === 'mount') return 'MOUNTED ON';
     if (edge.type === 'await') return edge.relationKind === 'thread-join-unresolved' ? 'JOIN (UNRESOLVED)' : 'NOTIFY';
     return edge.lockId ? shortLockId(edge.lockId) : relationLabel(edge.type).toUpperCase();
+}
+
+function isJoinOnlyEdge(edge) {
+    return Boolean(edge.joinEvidence) && edge.waitKinds?.every((kind) => kind === 'thread-join') === true
+        && !edge.confirmedDeadlock;
+}
+
+function compactJoinChain(nodes, edges) {
+    // Keep enough space for legible labels on a compact canvas.
+    if (nodes.length < 2 || nodes.length > 4 || edges.length !== nodes.length - 1
+        || !edges.every(isJoinOnlyEdge)) return null;
+    const nextBySource = new Map(edges.map((edge) => [edge.source, edge.target]));
+    const targets = new Set(nextBySource.values());
+    if (nextBySource.size !== edges.length || targets.size !== edges.length) return null;
+
+    const order = new Map();
+    let id = nodes.find((node) => !targets.has(node.id))?.id;
+    while (id && !order.has(id)) {
+        order.set(id, order.size);
+        id = nextBySource.get(id);
+    }
+    if (order.size !== nodes.length) return null;
+    const spacing = Math.max(174, ...nodes.map((node) => nodeLabel(node).length * 9 + 18));
+    return { order, spacing };
 }
 
 function markerColor(type, confirmedDeadlock) {
@@ -344,6 +389,7 @@ class ThreadDependencyGraphView {
         this.deadlocksReference = null;
         this.visibleNodes = [];
         this.visibleEdges = [];
+        this.joinChain = null;
         this.visibleNodeById = new Map();
         this.fullNodeById = new Map();
         this.hasVisibleIsolatedThreads = false;
@@ -391,6 +437,7 @@ class ThreadDependencyGraphView {
         return {
             details: byId('dependencyGraphDetails'),
             subtitle: byId('dependencyGraphSubtitle'),
+            readingGuide: byId('dependencyGraphReadingGuide'),
             viewMode: byId('dependencyGraphViewMode'),
             scope: byId('dependencyGraphScope'),
             density: byId('dependencyGraphDensity'),
@@ -596,6 +643,8 @@ class ThreadDependencyGraphView {
         clearTimeout(this.fitTimer);
         this.visibleNodes = [];
         this.visibleEdges = [];
+        this.joinChain = null;
+        this.root?.classList.remove('has-compact-join-chain', 'has-small-projection');
         this.hasVisibleIsolatedThreads = false;
         if (resetProjectionMeta) this.projectionMeta = this.emptyProjectionMeta();
         this.visibleNodeById.clear();
@@ -610,7 +659,7 @@ class ThreadDependencyGraphView {
         if (!this.elements.subtitle) return;
         const metrics = this.model.metrics;
         const prefix = this.snapshotLabel ? `${this.snapshotLabel} · ` : '';
-        this.elements.subtitle.textContent = `${prefix}${metrics.threadCount} threads · ${metrics.lockCount} JVM resources · ${metrics.dependencyCount} observed wait-for dependencies`;
+        this.elements.subtitle.textContent = `${prefix}${metrics.threadCount} threads · ${metrics.lockCount} JVM resources · ${metrics.dependencyCount} thread-to-thread dependencies`;
     }
 
     syncControlState() {
@@ -918,7 +967,8 @@ class ThreadDependencyGraphView {
             edge._selfLoop = edge.source === edge.target;
         });
         this.decorateFlowLayout(nodes, copiedEdges);
-        return { nodes, edges: copiedEdges, meta };
+        const joinChain = this.options.layout === 'flow' ? compactJoinChain(nodes, copiedEdges) : null;
+        return { nodes, edges: copiedEdges, meta, joinChain };
     }
 
     decorateFlowLayout(nodes, edges) {
@@ -1031,16 +1081,22 @@ class ThreadDependencyGraphView {
             return;
         }
         this.syncControlState();
-        this.resize();
         const projection = this.projectionData();
         this.visibleNodes = projection.nodes;
         this.visibleEdges = projection.edges;
+        this.joinChain = projection.joinChain;
+        this.root.classList.toggle('has-compact-join-chain', Boolean(this.joinChain));
+        this.root.classList.toggle('has-small-projection', !this.joinChain && this.visibleNodes.length > 0
+            && this.visibleNodes.length <= 6 && this.visibleEdges.length <= 4
+            && !this.visibleNodes.some(node => node.deadlocked || node.observedCycleId));
+        this.resize();
         this.projectionMeta = projection.meta || this.emptyProjectionMeta();
         this.hasVisibleIsolatedThreads = this.visibleNodes.some((node) => node.type === 'thread' && node._visibleDegree === 0);
         this.visibleNodeById = new Map(this.visibleNodes.map((node) => [node.id, node]));
         if (this.selectedNodeId && !this.visibleNodeById.has(this.selectedNodeId)) this.selectedNodeId = null;
         if (this.hoveredNodeId && !this.visibleNodeById.has(this.hoveredNodeId)) this.hoveredNodeId = null;
         this.buildAdjacency();
+        this.renderReadingGuide();
         this.renderMetrics();
         this.renderDensityNotice();
         this.renderFocusBar();
@@ -1121,8 +1177,19 @@ class ThreadDependencyGraphView {
             .selectAll('text')
             .data(this.visibleEdges, (edge) => edge.id)
             .join('text')
-            .attr('class', (edge) => `dependency-graph-edge-label ${edge.confirmedDeadlock ? 'is-confirmed-deadlock' : ''}`)
-            .text((edge) => edgeLabel(edge));
+            .attr('class', (edge) => [
+                'dependency-graph-edge-label',
+                edge.confirmedDeadlock ? 'is-confirmed-deadlock' : '',
+                edge.joinEvidence && !edge.confirmedDeadlock ? 'is-join' : '',
+            ].filter(Boolean).join(' '))
+            .text(edgeLabel);
+        if (this.joinChain) {
+            this.edgeLabelSelection.append('tspan')
+                .attr('class', 'join-meaning')
+                .attr('x', 0)
+                .attr('dy', '2.6em')
+                .text(JOIN_ARROW_MEANING);
+        }
 
         this.nodeSelection = this.nodeLayer
             .selectAll('g')
@@ -1194,9 +1261,10 @@ class ThreadDependencyGraphView {
                 : nodeLabel(node));
         this.nodeSelection.select('.dependency-graph-node-sub-label')
             .attr('x', (node) => this.nodeLabelPosition(node).x)
-            .attr('y', (node) => this.nodeLabelPosition(node).y + 16)
+            .attr('y', (node) => this.isFlowResource(node) && ownerNotObserved(node)
+                ? nodeRadius(node) + 13 : this.nodeLabelPosition(node).y + 16)
             .attr('text-anchor', (node) => this.nodeLabelPosition(node).anchor)
-            .attr('display', (node) => this.isFlowResource(node) ? 'none' : null)
+            .attr('display', (node) => this.isFlowResource(node) && !ownerNotObserved(node) ? 'none' : null)
             .text((node) => nodeSubLabel(node));
 
         this.nodeSelection.call(this.createDragBehavior());
@@ -1241,6 +1309,7 @@ class ThreadDependencyGraphView {
         this.configureLayoutForces();
         this.simulation.on('tick', () => this.tick());
         this.simulation.on('end', () => this.scheduleMinimapUpdate());
+        if (this.joinChain) this.tick();
         this.initializeMinimap();
         this.updateHighlights();
     }
@@ -1250,6 +1319,7 @@ class ThreadDependencyGraphView {
     }
 
     nodeLabelPosition(node) {
+        if (this.joinChain) return { x: 0, y: nodeRadius(node) + 14, anchor: 'middle' };
         if (this.options.layout === 'flow' && this.options.view === 'resource') {
             if (node.type === 'lock') return { x: 0, y: -nodeRadius(node) - 11, anchor: 'middle' };
             if (node._flowRole === 'waiter') return { x: -nodeRadius(node) - 8, y: -5, anchor: 'end' };
@@ -1310,17 +1380,19 @@ class ThreadDependencyGraphView {
             const waiterText = compactedWaiters
                 ? `${visibleWaiters} of ${node.waiterIds.length} waiters visible`
                 : `${node.waiterIds.length} waiters`;
+            const ownerText = ownerNotObserved(node) ? 'owner not observed' : `${node.ownerIds.length} owners`;
             return node.resourceKind === 'class-initialization'
-                ? `Class initialization for ${node.className || node.label}; ${node.ownerIds.length} initializer; ${waiterText}`
-                : `${node.resourceKind} lock ${node.lockId}; ${node.ownerIds.length} owners; ${waiterText}`;
+                ? `Class initialization for ${node.className || node.label}; ${ownerNotObserved(node) ? 'initializer not observed' : `${node.ownerIds.length} initializer`}; ${waiterText}`
+                : `${node.resourceKind} lock ${node.lockId}; ${ownerText}; ${waiterText}`;
         }
         if (node.type === 'virtual-thread') return `${node.label}, mounted virtual thread`;
-        return `${node.threadName}; state ${node.state}; ${roleLabel(node.role)}`;
+        return `${nodeIdentity(node, node.threadName)}; state ${node.state}; ${roleLabel(node.role)}`;
     }
 
     renderLanes() {
         if (!this.laneLayer) return;
         this.laneLayer.selectAll('*').remove();
+        if (this.joinChain) return;
         if (this.options.layout === 'constellation') {
             const rings = [0.18, 0.31, 0.44].map((factor) => factor * Math.min(this.width, this.height));
             this.laneLayer.selectAll('circle')
@@ -1378,6 +1450,11 @@ class ThreadDependencyGraphView {
     initializePositions() {
         const flowLayout = this.options.layout !== 'constellation';
         for (const node of this.visibleNodes) {
+            if (this.joinChain && node.fx == null && node.fy == null) {
+                const { x, y } = this.layoutTarget(node);
+                Object.assign(node, { x, y, vx: 0, vy: 0 });
+                continue;
+            }
             if (Number.isFinite(node.x) && Number.isFinite(node.y)) continue;
             const target = this.layoutTarget(node);
             const jitterX = (deterministicFraction(node.id, 1) - 0.5) * (flowLayout ? Math.min(52, this.width * 0.045) : Math.min(150, this.width * 0.16));
@@ -1404,6 +1481,11 @@ class ThreadDependencyGraphView {
     layoutTarget(node) {
         const width = this.width;
         const height = this.height;
+        const joinIndex = this.joinChain?.order.get(node.id);
+        if (joinIndex != null) {
+            const offset = joinIndex - (this.joinChain.order.size - 1) / 2;
+            return { x: width / 2 + offset * this.joinChain.spacing, y: height / 2 };
+        }
         if (this.options.layout === 'constellation') {
             const centers = {
                 BLOCKED: [0.22, 0.25],
@@ -1482,6 +1564,7 @@ class ThreadDependencyGraphView {
     }
 
     layoutStrength(node) {
+        if (this.joinChain) return { x: 0.45, y: 0.45 };
         if (this.options.layout === 'constellation') {
             return { x: node.type === 'lock' ? 0.18 : 0.10, y: node.type === 'lock' ? 0.18 : 0.10 };
         }
@@ -1503,6 +1586,7 @@ class ThreadDependencyGraphView {
     }
 
     linkStrength(edge) {
+        if (this.joinChain) return 0;
         if (edge.confirmedDeadlock) return 0.66;
         if (edge.type === 'dependency') return 0.16;
         if (edge.type === 'mount') return 0.40;
@@ -1511,6 +1595,7 @@ class ThreadDependencyGraphView {
     }
 
     chargeStrength(node) {
+        if (this.joinChain) return 0;
         const base = this.visibleNodes.length > 600
             ? -58
             : this.visibleNodes.length > 300
@@ -1593,15 +1678,18 @@ class ThreadDependencyGraphView {
             // Align unpinned resources so diagonal displacement cannot push a
             // resource label through the resource immediately above it.
             if (this.isFlowResource(node) && node.fx == null) node.x = this.width * 0.5;
-            node.x = Math.max(-this.width * 0.5, Math.min(this.width * 1.5, node.x));
-            node.y = Math.max(-this.height * 0.5, Math.min(this.height * 1.5, node.y));
+            if (!this.joinChain) {
+                node.x = Math.max(-this.width * 0.5, Math.min(this.width * 1.5, node.x));
+                node.y = Math.max(-this.height * 0.5, Math.min(this.height * 1.5, node.y));
+            }
             this.positionCache.set(node.id, { x: node.x, y: node.y, vx: node.vx, vy: node.vy });
             return `translate(${node.x},${node.y})`;
         });
         this.edgeSelection.attr('d', (edge) => this.edgePath(edge));
-        this.edgeLabelSelection
-            .attr('x', (edge) => this.edgeLabelPosition(edge).x)
-            .attr('y', (edge) => this.edgeLabelPosition(edge).y);
+        this.edgeLabelSelection.attr('transform', (edge) => {
+            const { x, y } = this.edgeLabelPosition(edge);
+            return `translate(${x},${y})`;
+        });
         this.scheduleMinimapUpdate();
     }
 
@@ -1623,7 +1711,7 @@ class ThreadDependencyGraphView {
         if (edge.type === 'hold' || edge.type === 'initialize') curve = -0.12;
         else if (edge.type === 'wait' || edge.type === 'park' || edge.type === 'class-init-wait') curve = 0.12;
         else if (edge.type === 'await') curve = 0.18;
-        else if (edge.type === 'dependency') {
+        else if (edge.type === 'dependency' && !this.joinChain) {
             // Opposite-direction dependencies share the same curve sign because
             // their perpendicular vectors are reversed. This places each arrow
             // on a different side of the pair and keeps deadlock labels apart.
@@ -1664,7 +1752,7 @@ class ThreadDependencyGraphView {
         }
         const geometry = this.edgeGeometry(edge);
         let x = (geometry.sx + 2 * geometry.cx + geometry.tx) / 4;
-        let y = ((geometry.sy + 2 * geometry.cy + geometry.ty) / 4) - 4;
+        let y = ((geometry.sy + 2 * geometry.cy + geometry.ty) / 4) - (this.joinChain ? 10 : 4);
 
         // A two-thread cycle produces two opposite arrows. Their path midpoints
         // can still be close enough for long lock labels to collide, so place
@@ -1682,6 +1770,17 @@ class ThreadDependencyGraphView {
         return { x, y };
     }
 
+    renderReadingGuide() {
+        if (!this.elements.readingGuide) return;
+        const hasJoin = this.visibleEdges.some((edge) => edge.joinEvidence);
+        const joinOnly = hasJoin && this.visibleEdges.every(isJoinOnlyEdge);
+        const standardGuide = this.options.view === 'resource'
+            ? 'Read resource arrows as thread → resource. An outgoing arrow to a thread identifies an observed owner. Resource labels show visible / total waiters (W).'
+            : 'Follow the arrows from dependent threads to their observed blockers.';
+        this.elements.readingGuide.textContent = joinOnly ? JOIN_READING_GUIDE
+            : hasJoin ? `${standardGuide} ${JOIN_READING_GUIDE}` : standardGuide;
+    }
+
     renderMetrics() {
         if (!this.elements.metrics) return;
         const metrics = this.model.metrics;
@@ -1689,7 +1788,7 @@ class ThreadDependencyGraphView {
         const visibleResourceCount = this.visibleNodes.filter((node) => node.type === 'lock').length;
         const values = [
             ['Shown', `${this.visibleNodes.length} nodes · ${visibleThreadCount}/${this.model.threadNodes.length} threads · ${visibleResourceCount}/${this.model.lockNodes.length} resources · ${this.visibleEdges.length} links`],
-            ['Snapshot', `${metrics.contendedLockCount} contended resources · ${metrics.classInitializationResourceCount} class init · ${metrics.unresolvedWaitCount} unresolved waits · ${metrics.confirmedDeadlockCycleCount} confirmed deadlock cycles`],
+            ['Snapshot', `${metrics.contendedLockCount} contended resources · ${metrics.classInitializationResourceCount} class init · ${metrics.unresolvedWaitCount} ${metrics.unresolvedWaitCount === 1 ? 'wait' : 'waits'} without an observed owner · ${metrics.confirmedDeadlockCycleCount} confirmed deadlock cycles`],
         ];
         if (this.model.metrics.threadJoinCount || this.model.metrics.unresolvedThreadJoinCount) {
             values.push(['Thread.join()', `${this.model.metrics.threadJoinCount} linked · ${this.model.metrics.unresolvedThreadJoinCount} unresolved`]);
@@ -1783,7 +1882,7 @@ class ThreadDependencyGraphView {
                 .filter(Boolean).join('\n').toLowerCase();
         }
         return [
-            node.label,
+            nodeIdentity(node),
             node.state,
             node.stateDetail,
             node.topFrame,
@@ -2069,7 +2168,7 @@ class ThreadDependencyGraphView {
             createElement('div', 'dependency-graph-inspector-kicker', node.type === 'lock'
                 ? node.resourceKind === 'class-initialization' ? 'Class initialization resource' : 'Lock resource'
                 : node.type === 'virtual-thread' ? 'Virtual thread mount' : 'Thread node'),
-            createElement('div', 'dependency-graph-inspector-title', node.label),
+            createElement('div', 'dependency-graph-inspector-title', nodeIdentity(node)),
         );
         const chips = createElement('div', 'dependency-graph-chip-row');
         if (node.type === 'thread') {
@@ -2282,7 +2381,7 @@ class ThreadDependencyGraphView {
         const header = createElement('div', 'dependency-graph-tooltip-header');
         header.append(
             createElement('div', 'dependency-graph-tooltip-kicker', node.type === 'lock' ? `${node.resourceKind} resource` : node.type === 'virtual-thread' ? 'Virtual thread' : roleLabel(node.role)),
-            createElement('div', 'dependency-graph-tooltip-title', node.label),
+            createElement('div', 'dependency-graph-tooltip-title', nodeIdentity(node)),
         );
         tooltip.appendChild(header);
         const body = createElement('div', 'dependency-graph-tooltip-body');
@@ -2335,7 +2434,7 @@ class ThreadDependencyGraphView {
         const header = createElement('div', 'dependency-graph-tooltip-header');
         header.append(
             createElement('div', 'dependency-graph-tooltip-kicker', edge.confirmedDeadlock ? 'JVM-confirmed deadlock edge' : 'Observed snapshot relationship'),
-            createElement('div', 'dependency-graph-tooltip-title', `${source?.label || 'Unknown'} ${relation} ${target?.label || 'Unknown'}`),
+            createElement('div', 'dependency-graph-tooltip-title', `${source ? nodeIdentity(source) : 'Unknown'} ${relation} ${target ? nodeIdentity(target) : 'Unknown'}`),
         );
         tooltip.appendChild(header);
         const body = createElement('div', 'dependency-graph-tooltip-body');
@@ -2397,12 +2496,13 @@ class ThreadDependencyGraphView {
         const previousWidth = this.width;
         const previousHeight = this.height;
         this.width = Math.max(320, rect.width);
-        this.height = Math.max(320, rect.height);
+        this.height = Math.max(this.joinChain ? 160 : 320, rect.height);
         this.elements.svg?.setAttribute('viewBox', `0 0 ${this.width} ${this.height}`);
         this.elements.svg?.setAttribute('width', String(this.width));
         this.elements.svg?.setAttribute('height', String(this.height));
         if (Math.abs(previousWidth - this.width) < 2 && Math.abs(previousHeight - this.height) < 2) return;
         this.renderLanes();
+        if (this.joinChain) this.initializePositions();
         this.configureLayoutForces();
         this.simulation?.alpha(0.22).restart();
         this.scheduleMinimapUpdate();

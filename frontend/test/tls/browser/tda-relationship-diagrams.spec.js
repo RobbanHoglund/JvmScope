@@ -1,4 +1,74 @@
 import { test, expect } from './fixtures.js';
+
+test('TDA Dependency map draws a compact directed Thread.join chain with exact JVM IDs', async ({ page, appUrl }) => {
+    await page.goto(`${appUrl}/jvmscope/tda.html`);
+    await page.getByRole('button', { name: 'Browse examples', exact: true }).click();
+    await page.locator('[data-example-id="tda-java28-thread-join"]').click();
+    await expect(page.locator('#rowCount')).toHaveText('1–5 of 5 threads');
+    await page.getByRole('button', { name: 'Dependency map', exact: true }).click();
+
+    const map = page.locator('#dependencyGraphPanel');
+    const stage = map.locator('#dependencyGraphStage');
+    const labels = map.locator('.dependency-graph-node-label');
+    const chainNames = ['main #1', 'payment-worker #23', 'database-worker #25'];
+    const expectHorizontalChain = async () => {
+        await expect(labels).toHaveCount(3);
+        for (const name of chainNames) await expect(map.getByText(name, { exact: true })).toBeVisible();
+        await expect.poll(() => map.locator('.dependency-graph-node').evaluateAll((nodes, names) =>
+            names.map(name => {
+                const node = nodes.find(candidate => candidate.querySelector('.dependency-graph-node-label').textContent === name);
+                const { e: x, f: y } = node.transform.baseVal.getItem(0).matrix;
+                return { x, y };
+            }), chainNames).then(([first, middle, last]) =>
+            first.x < middle.x && middle.x < last.x && Math.max(first.y, middle.y, last.y) - Math.min(first.y, middle.y, last.y) < 2
+        )).toBe(true);
+        expect((await stage.boundingBox()).height).toBeLessThan(280);
+    };
+    await expectHorizontalChain();
+    const joinLabels = map.locator('.dependency-graph-edge-label.is-join');
+    await expect(joinLabels).toHaveCount(2);
+    for (const label of await joinLabels.all()) {
+        await expect(label).toBeVisible();
+        await expect(label).toContainText('Thread.join()');
+        await expect(label).toContainText('waits for termination');
+    }
+    await expect(map.locator('#dependencyGraphReadingGuide')).toHaveText(
+        'A Thread.join() arrow means the source thread is waiting for the target thread to terminate.');
+    const arrows = map.locator('.dependency-graph-edge-dependency');
+    expect(await arrows.evaluateAll(paths => paths.map(path => {
+        const start = path.getPointAtLength(0);
+        const end = path.getPointAtLength(path.getTotalLength());
+        return end.x > start.x && Math.abs(end.y - start.y) < 2 && path.hasAttribute('marker-end');
+    }))).toEqual([true, true]);
+
+    // An expanded scope reveals the same-named worker with a different ID and restores the regular map.
+    await map.locator('#dependencyGraphScope').selectOption('all');
+    await expect(map.getByText('payment-worker #24', { exact: true })).toBeVisible();
+    await expect(map).not.toHaveClass(/has-compact-join-chain/);
+    await map.getByText('Display options', { exact: true }).click();
+    await map.locator('#dependencyGraphShowAwaits').check();
+    await expect(map.locator('#dependencyGraphReadingGuide')).toContainText('Read resource arrows');
+    await expect(joinLabels).toHaveCount(2);
+    await map.locator('#dependencyGraphViewMode').selectOption('dependency');
+    await map.locator('#dependencyGraphScope').selectOption('connected');
+    await expectHorizontalChain();
+
+    const worker = map.getByRole('button', { name: /^payment-worker #23;/ });
+    await worker.focus();
+    await page.keyboard.press('Enter');
+    await expect(map.locator('#dependencyGraphInspector')).toContainText('payment-worker #23');
+    await map.getByRole('button', { name: 'Close inspector' }).click();
+    await page.setViewportSize({ width: 430, height: 760 });
+    await expectHorizontalChain();
+    await expect.poll(() => stage.evaluate(element => {
+        const stageBounds = element.getBoundingClientRect();
+        return [...element.querySelectorAll('.dependency-graph-node-label')].every(label => {
+            const bounds = label.getBoundingClientRect();
+            return bounds.width > 0 && bounds.left >= stageBounds.left && bounds.right <= stageBounds.right;
+        });
+    })).toBe(true);
+    await expect(joinLabels.first()).toBeVisible();
+});
 import { readFileSync } from 'node:fs';
 
 async function expectClearLayout(graph) {

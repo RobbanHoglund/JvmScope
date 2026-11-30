@@ -1,3 +1,5 @@
+import { hasReliableCpuRate } from './presentation.js';
+
 function text(value) {
     return String(value ?? '').trim();
 }
@@ -46,9 +48,7 @@ function timelineSeriesSummary(threadSeries, intervalEndIndexes) {
         .sort((left, right) => Number(left.dumpIndex) - Number(right.dumpIndex));
     const measured = occurrences.filter((occurrence) =>
         intervalEndIndexes.has(Number(occurrence.dumpIndex))
-        && occurrence.thread?.cpuDeltaStatus === 'computed'
-        && occurrence.thread?.cpuIntervalQuality === 'reliable'
-        && finiteNumber(occurrence.thread?.cpuRatePercent) != null);
+        && hasReliableCpuRate(occurrence.thread));
     if (!measured.length) return null;
 
     const latest = occurrences.at(-1)?.thread;
@@ -76,6 +76,7 @@ function enrichTimelineSeries(summary) {
             dumpIndex: Number(occurrence.dumpIndex),
             sourceKey: text(occurrence.sourceKey || thread?.sourceKey),
             threadName: text(thread?.threadName) || summary.name,
+            jvmId: thread.jvmId ?? null,
             ratePercent: finiteNumber(thread.cpuRatePercent),
             deltaMs: finiteNumber(thread.cpuDeltaMs),
             intervalMs: finiteNumber(thread.cpuIntervalMs),

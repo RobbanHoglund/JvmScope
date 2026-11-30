@@ -3,6 +3,54 @@ import { readFile } from 'node:fs/promises';
 import { test, expect } from './fixtures.js';
 import { blockingSequence } from '../../tda/blocking-fixture.js';
 
+test('TDA puts the join map before pattern evidence and reports the available snapshot scope', async ({ page, appUrl }) => {
+    await page.goto(`${appUrl}/jvmscope/tda.html`);
+    await page.getByRole('button', { name: 'Browse examples', exact: true }).click();
+    await page.locator('[data-example-id="tda-java28-thread-join"]').click();
+    await expect(page.locator('#rowCount')).toHaveText('1–5 of 5 threads');
+    await page.getByRole('button', { name: 'Dependency map', exact: true }).click();
+    const pattern = page.locator('#blockingPatternView');
+    const addToReport = pattern.getByRole('button', { name: 'Add to report' });
+    const patternSelect = pattern.locator('#blockingPatternSelect');
+    await patternSelect.selectOption({
+        label: 'Dependencies on database-worker · peak 2 · recurrence 0',
+    });
+    const mapBottom = await page.locator('#dependencyGraphStage').evaluate(stage => stage.getBoundingClientRect().bottom);
+    const patternTop = await pattern.evaluate(section => section.getBoundingClientRect().top);
+    expect(mapBottom).toBeLessThan(patternTop);
+    const reportScope = pattern.locator('#blockingReportScope');
+    await expect(reportScope).toHaveCount(0);
+    await expect(pattern).toContainText('Join target database-worker');
+    const links = pattern.getByRole('listitem');
+    await expect(links).toHaveCount(2);
+    for (const link of await links.all()) {
+        await expect(link).toContainText('Thread.join() waits for termination');
+        await expect(link).toContainText('target matched by stack and thread object in this snapshot');
+        await expect(link).toContainText('wait duration unknown');
+        await expect(link).toContainText('no comparable previous snapshot');
+    }
+    await addToReport.click();
+    const findings = page.locator('#reportFindings article');
+    await expect(findings.filter({ hasText: 'Dependencies on database-worker' })).toContainText(
+        'Selected pattern in one snapshot only');
+
+    await page.locator('#sessionInputMode').selectOption('replace');
+    await page.locator('#fileInput').setInputFiles({
+        name: 'multi-snapshot-report.txt', mimeType: 'text/plain', buffer: Buffer.from(blockingSequence.join('\n')),
+    });
+    await expect(page.locator('#dumpSelect option')).toHaveCount(3);
+    await patternSelect.selectOption({
+        label: 'Dependencies on worker-1 · peak 3 · recurrence 1',
+    });
+    await pattern.locator('[data-blocking-snapshot="2"]').click();
+    await expect(reportScope).toHaveValue('snapshot');
+    await expect(addToReport).toBeDisabled();
+    await reportScope.selectOption('pattern');
+    await addToReport.click();
+    await expect(findings.filter({ hasText: 'Dependencies on worker-1' })).toContainText(
+        'Selected pattern observations only');
+});
+
 test('TDA selected findings export presents readable evidence and preserves closed metadata in print', async ({ page, appUrl }, info) => {
     await page.goto(`${appUrl}/jvmscope/tda.html`);
     await page.locator('#fileInput').setInputFiles({ name:'readable-report.txt', mimeType:'text/plain', buffer:Buffer.from(blockingSequence.join('\n')) });

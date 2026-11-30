@@ -1,8 +1,12 @@
 // Presentation only: never manufacture a measurement from an unavailable counter.
-export function cpuCoverage(threads, snapshotIndex, findingCount = 0) {
-    const measured = threads.filter(thread => thread.cpuDeltaStatus === 'computed'
+export function hasReliableCpuRate(thread) {
+    return thread.cpuDeltaStatus === 'computed'
         && thread.cpuIntervalQuality === 'reliable'
-        && typeof thread.cpuRatePercent === 'number' && Number.isFinite(thread.cpuRatePercent)).length;
+        && Number.isFinite(thread.cpuRatePercent);
+}
+
+export function cpuCoverage(threads, snapshotIndex, findingCount = 0) {
+    const measured = threads.filter(hasReliableCpuRate).length;
     return {
         measured,
         value: measured ? String(findingCount) : 'Unavailable',

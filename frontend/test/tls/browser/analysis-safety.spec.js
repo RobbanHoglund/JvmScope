@@ -190,8 +190,8 @@ test('TDA elapsed regression across files cannot enter measured charts or thread
     await page.locator('#threadModal').getByRole('button', { name: 'Close', exact: true }).click();
     await page.locator('#sessionInputMode').selectOption('replace');
     await upload(page, [elapsedSnapshot(0, 100, '100.000'), elapsedSnapshot(1, 800, '101.000', 1000000)].join('\n'), 'valid-elapsed.txt');
-    await expect(page.locator('#cpuTimelineLegend')).toContainText('Peak 70.0%');
-    await expect(page.locator('#cpuTimelineChart .cpu-timeline-point')).toHaveCount(1);
+    await expect(page.locator('#cpuTimelineChart .tda-cpu-interval-ranking')).toContainText('70.00%');
+    await expect(page.locator('#cpuTimelineChart svg')).toHaveCount(0);
 });
 
 test('TDA jcmd process prefixes prevent CPU correlation across known and unknown PID boundaries', async ({page, appUrl}) => {
