@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.3 — Clearer CPU Analysis and JDK 28 Diagnostics
+
+- Read per-thread CPU counters and `Thread.join()` evidence from supported JDK 28 early-access file dumps. Preserve threads with missing or invalid CPU counters.
+- Show CPU coverage for the measured interval, JVM thread IDs in dependency maps, and explicit labels for resources without an observed owner.
+- Put the dependency map before blocking-pattern details and retain analysis limitations in the compact findings view.
+- Improve TLS key-exchange evidence and keep ambiguous mixed TLS handshakes unresolved. Show the reported JVM build and Shenandoah mode for each GC log segment.
+
 ## 2.2.2 — Clearer Expandable Sections
 
 - Give snapshot context, Java runtime and analysis sections consistent whole-row controls with clearer chevrons, hover/focus feedback and Show details / Hide details labels.
