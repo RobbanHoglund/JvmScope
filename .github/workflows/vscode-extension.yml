@@ -6,6 +6,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: Stable manifest version to publish from main (leave blank for CI only)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -16,7 +21,10 @@ concurrency:
 
 jobs:
   release-version:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.release_version != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -26,26 +34,33 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Detect a stable version increase
+      - name: Resolve the stable version to publish
         id: detect
         shell: bash
         env:
           BEFORE: ${{ github.event.before }}
+          REQUESTED_VERSION: ${{ inputs.release_version }}
         run: |
           manifest=extensions/vscode/package.json
-          previous=$(git show "${BEFORE}:${manifest}" | jq -er '.version')
           current=$(jq -er '.version' "$manifest")
-
-          if [[ "$current" == "$previous" ]]; then
-            echo "VS Code version is still $current."
-            exit 0
-          fi
-
           stable='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
-          if [[ ! "$current" =~ $stable || ! "$previous" =~ $stable ]] ||
-             [[ "$(printf '%s\n' "$previous" "$current" | sort -V | tail -n 1)" != "$current" ]]; then
-            echo "Expected a stable version increase: $previous -> $current" >&2
-            exit 1
+
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            if [[ ! "$REQUESTED_VERSION" =~ $stable || "$REQUESTED_VERSION" != "$current" ]]; then
+              echo "The requested version must match the stable manifest version ($current)." >&2
+              exit 1
+            fi
+          else
+            previous=$(git show "${BEFORE}:${manifest}" | jq -er '.version')
+            if [[ "$current" == "$previous" ]]; then
+              echo "VS Code version is still $current."
+              exit 0
+            fi
+            if [[ ! "$current" =~ $stable || ! "$previous" =~ $stable ]] ||
+               [[ "$(printf '%s\n' "$previous" "$current" | sort -V | tail -n 1)" != "$current" ]]; then
+              echo "Expected a stable version increase: $previous -> $current" >&2
+              exit 1
+            fi
           fi
 
           echo "version=$current" >> "$GITHUB_OUTPUT"

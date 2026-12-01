@@ -345,8 +345,12 @@ The publishing job authenticates with GitHub Actions OIDC. See
    the release commit. The publishing job skips versions already published or
    superseded by a newer Marketplace version.
 
-Pushes with the current version and manual CI runs produce a testable VSIX.
-The Marketplace job appears as skipped on those runs.
+If a publishing fix has since landed on `main`, use **Run workflow** in
+**VS Code extension checks**, select `main`, and enter the pending stable
+manifest version in `release_version`. The version must match the manifest on
+the selected commit. This run builds a fresh VSIX and runs the same tests before
+the publishing job can start. Pushes with the current version and manual runs
+with an empty `release_version` build and test without publishing.
 
 The listing's short description comes from `extensions/vscode/package.json` and
 its Details page from `extensions/vscode/README.md`. Keep the overview concise;
