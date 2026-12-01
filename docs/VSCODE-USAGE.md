@@ -290,6 +290,6 @@ code --extensionDevelopmentPath="$PWD/extensions/vscode"
 
 The `.vsix` is written under `build/vscode/`. Generated webview assets are excluded
 from git and rebuilt from the shared frontend. The package has no production npm
-dependencies. No Marketplace publication is performed by these commands or CI.
-Merging to main does not update the Marketplace listing or installed extensions.
+dependencies. These local commands prepare a VSIX for testing or manual installation.
+A stable version increase on `main` triggers Marketplace publication after CI.
 See [release and Marketplace publication](https://github.com/RobbanHoglund/JvmScope/blob/main/docs/VSCODE.md#release-and-marketplace-publication).
