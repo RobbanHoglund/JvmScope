@@ -11,10 +11,45 @@ permissions:
   contents: read
 
 concurrency:
-  group: vscode-extension-${{ github.ref }}
-  cancel-in-progress: true
+  group: vscode-extension-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  release-version:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.detect.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Detect a stable version increase
+        id: detect
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          manifest=extensions/vscode/package.json
+          previous=$(git show "${BEFORE}:${manifest}" | jq -er '.version')
+          current=$(jq -er '.version' "$manifest")
+
+          if [[ "$current" == "$previous" ]]; then
+            echo "VS Code version is still $current."
+            exit 0
+          fi
+
+          stable='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "$current" =~ $stable || ! "$previous" =~ $stable ]] ||
+             [[ "$(printf '%s\n' "$previous" "$current" | sort -V | tail -n 1)" != "$current" ]]; then
+            echo "Expected a stable version increase: $previous -> $current" >&2
+            exit 1
+          fi
+
+          echo "version=$current" >> "$GITHUB_OUTPUT"
+
   extension:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -109,3 +144,50 @@ jobs:
           name: vscode-installed-failures-${{ matrix.os }}-${{ matrix.vscode }}
           path: .run/vscode-test/user-data/logs/
           retention-days: 7
+
+  publish:
+    needs: [release-version, installed-package]
+    if: ${{ success() && needs.release-version.outputs.version != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: marketplace
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: jvmscope-vscode-marketplace
+      queue: max
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: extensions/vscode/package-lock.json
+      - name: Resolve package filename from the extension manifest
+        run: node scripts/vscode-package-path.cjs
+      - run: npm ci --prefix extensions/vscode
+      - uses: actions/download-artifact@v4
+        with:
+          name: jvmscope-vscode
+          path: build/vscode
+      - name: Publish the tested VSIX
+        working-directory: extensions/vscode
+        shell: bash
+        env:
+          VERSION: ${{ needs.release-version.outputs.version }}
+        run: |
+          vsix="$GITHUB_WORKSPACE/$VSCODE_VSIX"
+          test -f "$vsix"
+
+          latest=$(npx --no-install vsce show RobbanHoglund.jvmscope --json |
+            jq -er '.versions[].version' | sort -V | tail -n 1)
+          if [[ "$VERSION" == "$latest" ||
+                "$(printf '%s\n' "$VERSION" "$latest" | sort -V | tail -n 1)" != "$VERSION" ]]; then
+            echo "Marketplace already has version $latest. Skipping $VERSION."
+            exit 0
+          fi
+
+          npx --no-install vsce publish --oidc --packagePath "$vsix" --skip-duplicate

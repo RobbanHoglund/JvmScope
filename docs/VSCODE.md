@@ -7,8 +7,8 @@ implemented architecture and the remaining integration roadmap.
 ## Stage 1 — working offline extension
 
 Implemented in `extensions/vscode` on top of the existing frontend. One extension
-opens separate TDA, TLS and GC panels. It is packaged as an installable VSIX. Building
-does not publish to Marketplace or start a Java/HTTP server.
+opens separate TDA, TLS and GC panels. It runs offline inside VS Code and ships as
+an installable VSIX.
 
 | Area | Implementation |
 | --- | --- |
@@ -299,7 +299,8 @@ meaning belongs in the shared models with JVM-fixture and UI regression coverage
   loading real captures in both webviews, comparing snapshots, reading an
   unsaved editor, selecting original evidence, rejecting a changed document and
   navigating the native sidebar across hidden retained webviews. This catches webview-resource/CSP differences that mocks cannot.
-- `VS Code extension checks` builds and uploads the VSIX without publishing it.
+- `VS Code extension checks` builds and uploads the VSIX. A stable version increase
+  on `main` also triggers the Marketplace job after the installation matrix passes.
 - The actual VSIX must have `preview: false`, no `Preview` gallery flag and no
   pre-release channel property. The package validator rejects regressions.
 
@@ -316,11 +317,36 @@ The `preview` manifest field controls the Marketplace Preview badge independentl
 of the version number. A stable GA package uses `preview: false` and is built
 without `--pre-release`.
 
-After merging a release, download and unzip the `jvmscope-vscode` artifact from the
-successful **VS Code extension checks** run on main. Publish that validated VSIX as
-a new stable version of the existing **RobbanHoglund.jvmscope** extension using the
-publisher account. Building or merging alone does not update Marketplace metadata.
-Users must then install the new version to receive the updated package metadata.
+### Configure Trusted Publishing once
+
+1. In GitHub, open **Settings → Environments** and create `marketplace`. Under
+   **Deployment branches and tags**, allow the branch `main`.
+2. In [Visual Studio Marketplace](https://marketplace.visualstudio.com/manage),
+   open the **RobbanHoglund** publisher and create a **Trusted Publishing** policy
+   for repository owner `RobbanHoglund`, repository `JvmScope`, workflow
+   `vscode-extension.yml`, and environment `marketplace`.
+
+The publishing job authenticates with GitHub Actions OIDC. See
+[Microsoft's Trusted Publishing guide](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing).
+
+### Release a new version
+
+1. Open a release PR with the new stable version in
+   `extensions/vscode/package.json` and `extensions/vscode/package-lock.json`.
+   For a patch release, run `npm version patch --no-git-tag-version` from
+   `extensions/vscode`.
+2. Merge the PR after CI passes. The `main` run packages and tests the VSIX.
+   The Marketplace job waits for the Windows, macOS and Linux installation
+   tests, then publishes the `jvmscope-vscode` artifact from that same run to
+   **RobbanHoglund.jvmscope**.
+3. Check the publishing job and verify the version on the
+   [Marketplace listing](https://marketplace.visualstudio.com/items?itemName=RobbanHoglund.jvmscope).
+   To retry after a transient failure, rerun the original `main` workflow for
+   the release commit. The publishing job skips versions already published or
+   superseded by a newer Marketplace version.
+
+Pushes with the current version and manual CI runs produce a testable VSIX.
+The Marketplace job appears as skipped on those runs.
 
 The listing's short description comes from `extensions/vscode/package.json` and
 its Details page from `extensions/vscode/README.md`. Keep the overview concise;
