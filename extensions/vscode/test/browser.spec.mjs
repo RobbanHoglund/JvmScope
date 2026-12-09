@@ -1543,7 +1543,13 @@ test('VS Code TLS shows hybrid selection and opens the actual ServerHello group 
     const selectedGroup = security.locator('[data-security-fact="group"]').first();
     await expect(selectedGroup).toContainText('X25519MLKEM768');
     await expect(security.locator('[data-security-fact="serverSig"]').first()).toContainText('rsa_pss_rsae_sha256');
-    expect(await security.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    for (const theme of Object.keys(themePalettes)) {
+        await applyTheme(page, theme);
+        for (const selector of ['h3', 'dt', '.is-completed', '.is-hybrid', '.tls-evidence-link', '.tls-security-conclusion p', 'summary']) {
+            await expectReadable(security.locator(selector).first());
+        }
+        expect(await security.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    }
     await selectedGroup.getByRole('button', { name: /Show evidence/ }).first().click();
     const request = () => host.messages.filter(message => message.action === 'openSource').at(-1);
     await expect.poll(() => request()?.sourceId).toBe(sourceId);

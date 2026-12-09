@@ -45,9 +45,8 @@ known and completion is missing. Synthetic edge cases are marked in
 - The certificate chain sent by the peer may omit the local trust anchor.
   A local trust-manager diagnostic can show that an anchor was selected.
   Hostname verification requires separate evidence. An equal subject and
-  issuer shows a self-issued name; verifying the self-signature would
-  require additional evidence. The tool does not verify certification paths
-  or certify an authentication scheme.
+  issuer shows a self-issued name. The self-signature and certification
+  path require separate verification.
 - A selected PSK index shows actual PSK selection. The new group may be
   present or, in a complete PSK-only ServerHello, absent. An explicit JSSE
   resumption diagnostic can establish the origin. A PSK mode, ticket or
@@ -75,9 +74,10 @@ A TLS 1.3 outer `application_data` record may carry encrypted handshake
 messages. A TLS error alert or captured verification failure can still
 establish failure after the apparent local exchange. A later socket or
 close diagnostic remains separate when local completion was established.
-The recorded alert describes the failure; diagnosing the cause requires
-the associated evidence. This applies to the log perspective and does not
-establish peer acceptance or application health.
+The recorded alert describes the failure. Diagnosing the cause requires
+the associated evidence. These observations describe the local log
+perspective. Peer acceptance and application health require separate
+evidence.
 
 ## Java metadata and diagnostic scope
 

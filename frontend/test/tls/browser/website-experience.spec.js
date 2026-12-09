@@ -37,10 +37,17 @@ for (const theme of ['light','dark']) {
                     await page.keyboard.press('Escape');
                 } else {
                     await expect(page.locator('#tlsTable tbody tr').first()).toBeVisible();
+                    const security = page.locator('#tlsInspector .tls-security');
+                    await expect(security.getByRole('heading', { name: 'Negotiated security' })).toBeVisible();
                     // Measure actual foreground and surface, not just the theme attribute.
                     const cell=page.locator('#tlsTable tbody tr td').first();
                     const colors=await cell.evaluate(el=>({color:getComputedStyle(el).color,bg:getComputedStyle(el).backgroundColor}));
-                    if(theme==='light') expect(colors.color).toBe('rgb(25, 41, 59)');
+                    if(theme==='light') {
+                        expect(colors.color).toBe('rgb(25, 41, 59)');
+                        const label = security.locator('.tls-security-grid dt').first();
+                        await expect(label).toHaveCSS('color', colors.color);
+                        await expect(label.locator('..')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+                    }
                 }
             }
             await page.screenshot({path:info.outputPath(`${path}-loaded-${theme}.png`)});
