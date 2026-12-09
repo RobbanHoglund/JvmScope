@@ -1,10 +1,9 @@
 import { TLS_KEY_EXCHANGE_MESSAGE } from './tls-core.js';
-import { compactTlsInlineBody } from './tls-log-records.js';
+import { compactTlsInlineBody, TLS_BODY_TOKEN, TLS_HEX_DUMP_LINE } from './tls-log-records.js';
 
 const HANDSHAKE = /^(Produced|Consuming)\s+(?:(client|server)\s+)?(ClientHello|ServerHello|HelloRetryRequest|EncryptedExtensions|CertificateRequest|CertificateVerify|Certificate|ChangeCipherSpec|Finished|NewSessionTicket|KeyUpdate|EndOfEarlyData)\b/i;
 const RETRY_RANDOM = 'cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c';
 const VERSION = /^(?:TLS\s*v?\s*1(?:\.[0-3])?|SSLv3(?:\.0)?)$/i;
-const TOKEN = /"((?:[^"\\]|\\.)*)"\s*:|"(?:[^"\\]|\\.)*"|[{}\[\]]/g;
 const GROUP_NAME = /^[a-z0-9][a-z0-9_. -]*(?:\(0x[0-9a-f]+\))?$/i;
 
 export function normalizeTlsVersion(value) {
@@ -33,13 +32,14 @@ function readBody(record, bodyEnd) {
     const firstLine = prefixLength - Number(Boolean(inline));
     const root = { children: [] };
     const stack = [root];
-    const envelopeClosed = inline?.endsWith(')')
-        || (bodyEnd < rawLines.length && (pl.format === 'expanded' || inline != null));
+    const expanded = pl.format === 'expanded';
+    let envelopeClosed = expanded ? rawLines[bodyEnd]?.trim() === '}'
+        : inline != null && (inline.endsWith(')') || bodyEnd < rawLines.length);
     for (const [index, raw] of lines.entries()) {
         const line = raw.trim();
-        if (!line || /^\p{ASCII_Hex_Digit}{4,8}\s*:/u.test(line)) continue;
+        if (!line || TLS_HEX_DUMP_LINE.test(line)) continue;
         let member = null;
-        for (const token of line.matchAll(TOKEN)) {
+        for (const token of line.matchAll(TLS_BODY_TOKEN)) {
             const parent = stack.at(-1), offset = firstLine + index;
             if (token[1] !== undefined) {
                 const text = line.slice(token.index + token[0].length).trimStart();
@@ -58,7 +58,10 @@ function readBody(record, bodyEnd) {
                 stack.push(node);
                 member = null;
             } else if (['}', ']'].includes(token[0])) {
-                if (stack.length === 1) continue;
+                if (stack.length === 1) {
+                    if (expanded && token[0] === '}' && token.index === line.length - 1) envelopeClosed = true;
+                    continue;
+                }
                 if ((token[0] === '}' ? '{' : '[') !== parent.open) return { root: {}, complete: false, lines };
                 parent.end = [index, raw.indexOf(line) + token.index];
                 stack.pop();

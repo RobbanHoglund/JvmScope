@@ -4,6 +4,8 @@ const LEGACY_RECORD = /^(?<thread>.+?),\s*(?<action>READ|WRITE):\s*(?:TLSv?\d(?:
 const EXPANDED_KEY_LIMIT = /^\s*"message"\s*:\s*"(KeyLimit (?:read|write) side:\s*algorithm\s*=\s*[^"\s]+:KEYUPDATE)\s*$/i;
 const KEY_LIMIT_COUNTDOWN = /^\s*(countdown value\s*=\s*\d+)"[,]?\s*$/i;
 export const TLS_DIAGNOSTIC = /Fatal\s*\(|exception|fatal alert|handshake failed|close.*failed|(?:SEND|RECV).*ALERT:/i;
+export const TLS_BODY_TOKEN = /"((?:[^"\\]|\\.)*)"\s*:|"(?:[^"\\]|\\.)*"|[{}\[\]]/g;
+export const TLS_HEX_DUMP_LINE = /^\s*\p{ASCII_Hex_Digit}{4,8}\s*:/u;
 
 export function compactTlsInlineBody(message) {
     // A compact body can start on the next line, or with a structured value
@@ -12,20 +14,49 @@ export function compactTlsInlineBody(message) {
     return opener ? message.slice(opener.index + opener[0].length) : null;
 }
 
+function expandedTlsRecordBodyEnd(lines, bodyStart, rawEnd) {
+    const expectedClosers = ['}'];
+    let inThrowable = false;
+    for (let index = bodyStart; index < rawEnd; index++) {
+        const line = lines[index].trim();
+        if (inThrowable) {
+            if (/^}\s*,?$/.test(line)) inThrowable = false;
+            continue;
+        }
+        // SSLLogger puts plain stack-trace text inside a named object.
+        if (/^"throwable"\s*:\s*\{$/.test(line)) {
+            inThrowable = true;
+            continue;
+        }
+        if (TLS_HEX_DUMP_LINE.test(line)) continue;
+        for (const match of line.matchAll(TLS_BODY_TOKEN)) {
+            const [token] = match;
+            if (token === '{' || token === '[') {
+                expectedClosers.push(token === '{' ? '}' : ']');
+            } else if (token === '}' || token === ']') {
+                if (token !== expectedClosers.pop()) return index;
+                if (expectedClosers.length === 0) {
+                    // Keep a shared footer line only when it has no text after the envelope.
+                    const column = match.index;
+                    return column > 0 && column === line.length - 1 ? index + 1 : index;
+                }
+            }
+        }
+    }
+    return rawEnd;
+}
+
 // Keep raw lines outside a message envelope for inspection, but do not
 // attribute them to the message. An open, truncated body ends at the record boundary.
 export function tlsRecordBodyEnd(lines, { format, message, prefixLength, rawStart = 0, rawEnd = lines.length }) {
     const bodyStart = rawStart + prefixLength;
+    if (format === 'expanded') return expandedTlsRecordBodyEnd(lines, bodyStart, rawEnd);
     if (format === 'compact') {
         const inline = compactTlsInlineBody(message);
         if (inline == null || inline.endsWith(')')) return bodyStart;
     }
-    const expanded = format === 'expanded';
-    const terminator = expanded ? '}' : ')';
-    const rootIndent = expanded ? lines[rawStart].indexOf('{') : null;
     for (let index = bodyStart; index < rawEnd; index++) {
-        const line = lines[index];
-        if (line.trim() === terminator && (!expanded || line.indexOf(terminator) <= rootIndent)) return index;
+        if (lines[index].trim() === ')') return index;
     }
     return rawEnd;
 }

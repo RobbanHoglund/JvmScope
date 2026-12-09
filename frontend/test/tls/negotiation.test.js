@@ -12,6 +12,10 @@ const capture = name => readFileSync(new URL(`./fixtures/runtime/${name}.txt`, i
 const log = (message, tid = '30', caller = 'Handshake.java') =>
     `javax.net.ssl|DEBUG|${tid}|test-worker|2026-12-09 12:00:00.001 UTC|${caller}:1|${message}`;
 const payload = (message, body, tid, caller) => [log(`${message} (`, tid, caller), body, ')'].join('\n');
+const expandedPayload = (message, body) => ['{', '  "logger": "javax.net.ssl",', '  "thread id": "30",',
+    '  "thread name": "test-worker",', '  "time": "2026-12-09 12:00:00.001 UTC",',
+    `  "message": ${JSON.stringify(message)}${body == null ? '' : ','}`,
+    ...(body == null ? [] : ['  "specifics": [', body, '  ]']), '}'].join('\n');
 const client = ({ tid, groups = 'X25519MLKEM768, x25519', share = 'x25519', extra = '' } = {}) => payload(
     'Produced ClientHello handshake message', `"ClientHello": {
   "client version": "TLSv1.2",
@@ -227,16 +231,19 @@ test('real TLS 1.3 application keys complete both sides before any session ticke
             const lines = capture(fixture).split(/\r?\n/);
             const keyLine = lines.findLastIndex(line => line.includes(`KeyLimit ${direction} side:`));
             const beforeTicket = lines.slice(0, keyLine + (expanded ? 3 : 2));
-            const source = beforeTicket.join('\n');
             assert.match(lines[keyLine + 1], /^countdown value = \d+/);
-            assert.doesNotMatch(source, /(?:Produced|Consuming) NewSessionTicket/);
-            const i = one(source);
-            const { handshake } = i.negotiation;
-            assert.deepEqual([i.outcome, handshake.status, handshake.basis],
-                ['success', 'completed', 'tls13-application-keys'], fixture);
-            const { startLine, endLine } = handshake.completionEvidence.at(-1);
-            assert.deepEqual([startLine, endLine], [keyLine + 1, keyLine + (expanded ? 2 : 1)], fixture);
-            assert.ok(i.rawLines.includes(lines[keyLine + 1]), fixture);
+            const variants = expanded ? [beforeTicket, beforeTicket.map(line => line.trimStart())] : [beforeTicket];
+            for (const variant of variants) {
+                const source = variant.join('\n');
+                assert.doesNotMatch(source, /(?:Produced|Consuming) NewSessionTicket/);
+                const i = one(source);
+                const { handshake } = i.negotiation;
+                assert.deepEqual([i.outcome, handshake.status, handshake.basis],
+                    ['success', 'completed', 'tls13-application-keys'], fixture);
+                const { startLine, endLine } = handshake.completionEvidence.at(-1);
+                assert.deepEqual([startLine, endLine], [keyLine + 1, keyLine + (expanded ? 2 : 1)], fixture);
+                assert.ok(i.rawLines.includes(lines[keyLine + 1]), fixture);
+            }
             if (expanded) {
                 const incomplete = beforeTicket.filter((line, index) => index !== keyLine + 1);
                 const later = log('Negotiated protocol version: TLSv1.3');
@@ -271,10 +278,13 @@ test('protocol conflicts and incomplete or mis-scoped fields preserve uncertaint
 
 test('ServerHello selection uses only the open logger envelope and preserves unscoped raw lines', () => {
     const [header, ...body] = server().split('\n');
-    const expanded = ['{', '  "logger": "javax.net.ssl",', '  "thread id": "30",',
-        '  "thread name": "test-worker",', '  "time": "2026-12-09 12:00:00.001 UTC",',
-        '  "message": "Consuming ServerHello handshake message"', '}'].join('\n');
-    for (const empty of [header.slice(0, -2), `${header}\n)`, expanded]) {
+    const expanded = expandedPayload('Consuming ServerHello handshake message');
+    const expandedWithNote = expandedPayload('Consuming ServerHello handshake message',
+        `  "note": ${JSON.stringify('Opaque text with an escaped " and unmatched [ {')}`);
+    const indentedClose = record => record.replace(/\n}$/, '\n  }');
+    const trailingRoot = expandedWithNote.replace(/\n  \]\n}$/, '\n  ] }');
+    for (const empty of [header.slice(0, -2), `${header}\n)`, expanded,
+        indentedClose(expanded), indentedClose(expandedWithNote), trailingRoot]) {
         const i = one(client(), empty, ...body, complete);
         const n = i.negotiation;
         assert.deepEqual([i.tlsVersion, i.cipherSuite], [null, null]);
@@ -298,23 +308,28 @@ test('ServerHello selection uses only the open logger envelope and preserves uns
 });
 
 test('a later TLS 1.3 diagnostic conflicts with a complete TLS 1.2 ServerHello', () => {
-    const legacy = payload('Consuming ServerHello handshake message', `"ServerHello": {
+    const message = 'Consuming ServerHello handshake message';
+    const legacyBody = `"ServerHello": {
   "server version": "TLSv1.2",
   "cipher suite": "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384(0xC030)",
   "extensions": []
-}`);
+}`;
+    const expanded = expandedPayload(message, legacyBody);
+    const inlineFooter = expanded.replace(/\n  \]\n}$/, '\n  ] }');
     const diagnostic = log('Negotiated protocol version: TLSv1.3');
-    for (const input of [[client(), legacy, diagnostic], [client(), diagnostic, legacy]]) {
-        const result = parsed(...input);
-        const [{ negotiation: n, tlsVersion }] = result.interactions;
-        assert.equal(result.status, 'partial');
-        assert.equal(n.protocol.selected.status, 'inconsistent');
-        assert.deepEqual(new Set(n.protocol.selected.candidates), new Set(['TLSv1.2', 'TLSv1.3']));
-        assert.equal(tlsVersion, null);
-        assert.equal(n.protocol.legacyCompatibility, false);
-        assert.doesNotMatch(copyTlsSecuritySummary(n, null, 'en'), /is a compatibility field/);
+    for (const hello of [payload(message, legacyBody), expanded, expanded.replace(/\n}$/, '\n  }'), inlineFooter]) {
+        assert.equal(one(client(), hello).tlsVersion, 'TLSv1.2');
+        for (const input of [[client(), hello, diagnostic], [client(), diagnostic, hello]]) {
+            const result = parsed(...input);
+            const [{ negotiation: n, tlsVersion }] = result.interactions;
+            assert.equal(result.status, 'partial');
+            assert.equal(n.protocol.selected.status, 'inconsistent');
+            assert.deepEqual(new Set(n.protocol.selected.candidates), new Set(['TLSv1.2', 'TLSv1.3']));
+            assert.equal(tlsVersion, null);
+            assert.equal(n.protocol.legacyCompatibility, false);
+            assert.doesNotMatch(copyTlsSecuritySummary(n, null, 'en'), /is a compatibility field/);
+        }
     }
-    assert.equal(one(client(), legacy).tlsVersion, 'TLSv1.2');
     assert.equal(one(client(), server(), diagnostic).negotiation.protocol.legacyCompatibility, true);
 });
 
@@ -322,11 +337,10 @@ test('certificate and endpoint diagnostics require a scoped JSSE record body', (
     const close = 'SSLSocket duplex close failed: java.net.SocketException: Socket is closed';
     const rejection = 'java.security.cert.CertPathValidatorException: PKIX path validation failed';
     const hostFailure = 'java.security.cert.CertificateException: No name matching other.example found';
-    const expandedClose = ['{', '  "logger": "javax.net.ssl",', '  "thread id": "30",',
-        '  "thread name": "test-worker",', '  "time": "2026-12-09 12:00:00.001 UTC",',
-        `  "message": "${close}"`, '}'].join('\n');
+    const expandedClose = expandedPayload(close);
     for (const end of [log(close, '30', 'SSLSocketImpl.java'),
-        payload(close, '  java.net.SocketException: Socket is closed', '30', 'SSLSocketImpl.java'), expandedClose]) {
+        payload(close, '  java.net.SocketException: Socket is closed', '30', 'SSLSocketImpl.java'),
+        expandedClose, expandedClose.replace(/\n}$/, '\n  }')]) {
         const i = one(client(), server(), complete, end, rejection, hostFailure);
         const n = i.negotiation;
         assert.equal(n.handshake.status, 'completed');
@@ -340,12 +354,16 @@ test('certificate and endpoint diagnostics require a scoped JSSE record body', (
         assert.deepEqual(tlsObservedSequence({ ...i, observedRecords: olderRecords }), events);
         assert.doesNotMatch(copyTlsSecuritySummary(n, null, 'en'), /Rejected in the log/);
     }
-    const block = payload('Fatal (CERTIFICATE_UNKNOWN): server validation failed', `  ${rejection}`);
-    const source = [client(), server(), block].join('\n');
-    const n = one(source).negotiation;
-    assert.equal(n.handshake.status, 'failed');
-    assert.equal(n.validation.trust.value, 'rejected');
-    assert.equal(source.split('\n')[n.validation.trust.evidence[0].startLine - 1].trim(), rejection);
+    const fatal = 'Fatal (CERTIFICATE_UNKNOWN): server validation failed';
+    for (const block of [payload(fatal, `  ${rejection}`),
+        expandedPayload(fatal, `"throwable": {\n  java.lang.Exception: details with an unmatched ]\n  ${rejection}\n}`)]) {
+        const source = [client(), server(), block, hostFailure].join('\n');
+        const n = one(source).negotiation;
+        assert.equal(n.handshake.status, 'failed');
+        assert.equal(n.validation.trust.value, 'rejected');
+        assert.equal(source.split('\n')[n.validation.trust.evidence[0].startLine - 1].trim(), rejection);
+        missing(n.validation.hostname);
+    }
 });
 
 test('same-name threads and reused threads never borrow selected groups, signatures or outcomes', () => {
