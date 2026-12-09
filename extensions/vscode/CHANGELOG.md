@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0 — TLS Negotiation and Post-Quantum Evidence
+
+- Inspect the selected TLS version, cipher suite, key-exchange group and server handshake signature. The inspector identifies hybrid ML-KEM groups and shows the observed authentication separately.
+- Follow client offers, retry, PSK resumption, early data and certificate validation through the handshake. The result shows whether the local handshake completed, failed or remains uncertain.
+- Jump to original log lines or copy a security summary in English or Swedish. Source evidence stays available for incomplete or conflicting compact and expanded SunJSSE logs.
+
 ## 2.2.3 — Clearer CPU Analysis and JDK 28 Diagnostics
 
 - Read per-thread CPU counters and `Thread.join()` evidence from supported JDK 28 early-access file dumps. Preserve threads with missing or invalid CPU counters.
