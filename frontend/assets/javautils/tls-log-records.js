@@ -1,13 +1,25 @@
 // SunJSSE console output is not JSON and is not a stable public API.
 const COMPACT = /^\s*javax\.net\.ssl\|(?<level>[^|]+)\|(?<tid>[^|]*)\|(?<thread>.*?)\|(?<ts>\d{4}-\d{2}-\d{2} [^|]+)\|(?<src>[^|]*)\|(?<msg>.*)$/i;
 const LEGACY_RECORD = /^(?<thread>.+?),\s*(?<action>READ|WRITE):\s*(?:TLSv?\d(?:\.\d)?|SSLv\d)/;
+const EXPANDED_KEY_LIMIT = /^\s*"message"\s*:\s*"(KeyLimit (?:read|write) side:\s*algorithm\s*=\s*[^"\s]+:KEYUPDATE)\s*$/i;
+const KEY_LIMIT_COUNTDOWN = /^\s*(countdown value\s*=\s*\d+)"[,]?\s*$/i;
 export const TLS_DIAGNOSTIC = /Fatal\s*\(|exception|fatal alert|handshake failed|close.*failed|(?:SEND|RECV).*ALERT:/i;
+
+export function compactTlsInlineBody(message) {
+    // A compact body can start on the next line, or with a structured value
+    // after the handshake message label. Other parentheses belong to the header.
+    const opener = message.match(/\(\s*$|\bmessage\s+\((?=\s*["{\[)])/i);
+    return opener ? message.slice(opener.index + opener[0].length) : null;
+}
 
 // Keep raw lines outside a message envelope for inspection, but do not
 // attribute them to the message. An open, truncated body ends at the record boundary.
 export function tlsRecordBodyEnd(lines, { format, message, prefixLength, rawStart = 0, rawEnd = lines.length }) {
     const bodyStart = rawStart + prefixLength;
-    if (format === 'compact' && !/\(\s*$/.test(message)) return bodyStart;
+    if (format === 'compact') {
+        const inline = compactTlsInlineBody(message);
+        if (inline == null || inline.endsWith(')')) return bodyStart;
+    }
     const expanded = format === 'expanded';
     const terminator = expanded ? '}' : ')';
     const rootIndent = expanded ? lines[rawStart].indexOf('{') : null;
@@ -49,12 +61,27 @@ export function readTlsRecords(input) {
     for (let i = 0; i < lines.length; i++) {
         let pl = parseLine(lines[i]);
         let prefixEnd = i;
+        let messageStart = i;
         if (!pl && lines[i].trim() === '{' && /^\s*"logger"\s*:\s*"javax.net.ssl"/.test(lines[i + 1] || '')) {
             const fields = {};
             for (let j = i + 1; j <= Math.min(i + 8, lines.length - 1); j++) {
                 const field = lines[j].match(/^\s*"([^"]+)"\s*:\s*"(.*)"[,]?\s*$/);
-                if (field) fields[field[1]] = field[2];
-                if (field?.[1] === 'message') { prefixEnd = j; break; }
+                if (field) {
+                    fields[field[1]] = field[2];
+                    if (field[1] !== 'message') continue;
+                    messageStart = prefixEnd = j;
+                    break;
+                }
+                const keyLimit = lines[j].match(EXPANDED_KEY_LIMIT);
+                if (!keyLimit) continue;
+                // SunJSSE emits the newline inside the quoted KeyLimit message.
+                const countdown = lines[j + 1]?.match(KEY_LIMIT_COUNTDOWN);
+                if (countdown) {
+                    fields.message = `${keyLimit[1]}\n${countdown[1]}`;
+                    messageStart = j;
+                    prefixEnd = j + 1;
+                }
+                break;
             }
             if (fields.message != null) pl = {
                 msg: fields.message.trim(), thread: fields['thread name'], tid: fields['thread id']?.trim() || null,
@@ -62,7 +89,8 @@ export function readTlsRecords(input) {
             };
         }
         if (pl) {
-            current = { pl, rawLines: lines.slice(i, prefixEnd + 1), prefixLength: prefixEnd - i + 1, sourceStart: i + 1 };
+            current = { pl, rawLines: lines.slice(i, prefixEnd + 1), prefixLength: prefixEnd - i + 1,
+                messageOffset: messageStart - i, sourceStart: i + 1 };
             records.push(current);
             i = prefixEnd;
         } else if (current) current.rawLines.push(lines[i]);

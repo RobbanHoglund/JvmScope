@@ -1,4 +1,5 @@
 import { TLS_KEY_EXCHANGE_MESSAGE } from './tls-core.js';
+import { compactTlsInlineBody } from './tls-log-records.js';
 
 const HANDSHAKE = /^(Produced|Consuming)\s+(?:(client|server)\s+)?(ClientHello|ServerHello|HelloRetryRequest|EncryptedExtensions|CertificateRequest|CertificateVerify|Certificate|ChangeCipherSpec|Finished|NewSessionTicket|KeyUpdate|EndOfEarlyData)\b/i;
 const RETRY_RANDOM = 'cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c';
@@ -14,28 +15,28 @@ export function normalizeTlsVersion(value) {
     return number === '1.0' ? 'TLSv1' : `TLSv${number}`;
 }
 
-export function tlsRecordEvidence(record, message, direction = 'local-observation', offset = record.prefixLength - 1, rawValue = null) {
-    const line = record.sourceStart + offset;
-    return { startLine: line, endLine: line, message, direction, ...(rawValue != null ? { rawValue } : {}) };
+export function tlsRecordEvidence(record, message, direction = 'local-observation', offset = null, rawValue = null) {
+    const headerEnd = record.prefixLength - 1;
+    const startLine = record.sourceStart + (offset ?? record.messageOffset ?? headerEnd);
+    const endLine = offset == null ? record.sourceStart + headerEnd : startLine;
+    return { startLine, endLine, message, direction, ...(rawValue != null ? { rawValue } : {}) };
 }
 
 // SSLLogger formats JSSE objects without strict JSON. Walk its quoted keys
 // and delimiters so that identically named fields in sibling extensions or
 // certificates cannot become observations for this field. Hex dump text is opaque.
-function readBody(record) {
+function readBody(record, bodyEnd) {
     const { pl, rawLines, prefixLength } = record;
-    const header = pl.msg.indexOf('(');
-    const inline = pl.format === 'compact' && header >= 0 ? pl.msg.slice(header + 1) : '';
-    const lines = rawLines.slice(prefixLength);
+    const inline = pl.format === 'compact' ? compactTlsInlineBody(pl.msg) : null;
+    const lines = rawLines.slice(prefixLength, bodyEnd);
     if (inline) lines.unshift(inline);
     const firstLine = prefixLength - Number(Boolean(inline));
     const root = { children: [] };
     const stack = [root];
-    let envelopeClosed = false;
+    const envelopeClosed = inline?.endsWith(')')
+        || (bodyEnd < rawLines.length && (pl.format === 'expanded' || inline != null));
     for (const [index, raw] of lines.entries()) {
         const line = raw.trim();
-        if (line === ')') { envelopeClosed = true; break; }
-        if (inline && index === 0 && line.endsWith(')')) envelopeClosed = true;
         if (!line || /^\p{ASCII_Hex_Digit}{4,8}\s*:/u.test(line)) continue;
         let member = null;
         for (const token of line.matchAll(TOKEN)) {
@@ -57,16 +58,11 @@ function readBody(record) {
                 stack.push(node);
                 member = null;
             } else if (['}', ']'].includes(token[0])) {
-                if (stack.length === 1) continue; // expanded logger envelope
+                if (stack.length === 1) continue;
                 if ((token[0] === '}' ? '{' : '[') !== parent.open) return { root: {}, complete: false, lines };
                 parent.end = [index, raw.indexOf(line) + token.index];
                 stack.pop();
             }
-        }
-        if (envelopeClosed) break;
-        if (pl.format === 'expanded' && stack.length === 1 && line === '}') {
-            envelopeClosed = true;
-            break;
         }
     }
     const parent = field(root, 'specifics') || root;
@@ -135,7 +131,7 @@ function readLegacy(record, name, evidence) {
     return {};
 }
 
-export function readTlsHandshakeRecord(record) {
+export function readTlsHandshakeRecord(record, bodyEnd) {
     const { pl } = record;
     const message = pl.msg;
     const match = message.match(HANDSHAKE);
@@ -152,13 +148,13 @@ export function readTlsHandshakeRecord(record) {
     const event = { kind, action, role: role || (/^Server Certificate message\b/i.test(message) ? 'server' : null), evidence: evidence() };
     if (pl.format === 'legacy') return { ...event, ...readLegacy(record, kind, evidence) };
     if (kind === 'finished') {
-        const { root, complete } = readBody(record);
+        const { root, complete } = readBody(record, bodyEnd);
         const verify = field(field(root, 'finished'), 'verify data');
         return { ...event, hasVerifyBody: Boolean(complete && verify?.end && verify.end[0] > verify.start[0]) };
     }
     if (!['clienthello', 'serverhello', 'helloretryrequest', 'encryptedextensions', 'certificate', 'certificateverify', 'serverkeyexchange'].includes(kind)) return event;
 
-    const { root, complete, lines } = readBody(record);
+    const { root, complete, lines } = readBody(record, bodyEnd);
     const body = field(root, kind) || (kind === 'certificate' ? field(root, 'certificates')
         : kind === 'serverkeyexchange' ? root.children?.find(node => /^(?:ecdh |dh )?serverkeyexchange$/.test(node.name)) : null);
     const scalar = node => node?.value ? { value: node.value, evidence: evidence(node.offset, node.value) } : null;

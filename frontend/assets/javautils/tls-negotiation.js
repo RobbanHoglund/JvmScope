@@ -84,7 +84,7 @@ function pskIndex(value) {
 
 const opposite = role => ({ client: 'server', server: 'client' })[role] || null;
 const PRE13 = /^(?:SSLv3|TLSv1(?:\.[012])?)$/;
-const KEY_LIMIT = /^KeyLimit (read|write) side:\s*algorithm\s*=\s*\S+:KEYUPDATE\s*$/i;
+const KEY_LIMIT = /^KeyLimit (read|write) side:\s*algorithm\s*=\s*\S+:KEYUPDATE(?:\s+countdown value\s*=\s*\d+)?\s*$/i;
 const HANDSHAKE_COMPLETED = /^(?:Handshake (?:completed|finished)(?: successfully)?[.!]?|HandshakeCompletedEvent (?:fired|received)|(?:SSLEngine )?HandshakeStatus\s*[:=]\s*FINISHED)\s*$/i;
 const CLOSING = /^(?:duplex close of SSLSocket|close (?:the SSL connection|(?:inbound|outbound) of SSLSocket|the underlying socket)|(?:SSLSocket )?duplex close failed|input stream close depletion failed|(?:READ|WRITE):.*\balert\(close_notify\))/i;
 const HOSTNAME_REJECTED = /No subject alternative (?:DNS name|names? matching IP address)|No name matching|Hostname\s+\S+\s+not verified|No subject alternative names present/i;

@@ -220,6 +220,37 @@ test('only valid TLS 1.3 success evidence completes a handshake; verification an
     assert.ok(alert.negotiation.handshake.completionEvidence.length);
 });
 
+test('real TLS 1.3 application keys complete both sides before any session ticket', () => {
+    for (const [side, direction] of [['client', 'write'], ['server', 'read']]) {
+        for (const expanded of [false, true]) {
+            const fixture = `jdk27-tlsv1.3-success${expanded ? '-expand' : ''}-${side}`;
+            const lines = capture(fixture).split(/\r?\n/);
+            const keyLine = lines.findLastIndex(line => line.includes(`KeyLimit ${direction} side:`));
+            const beforeTicket = lines.slice(0, keyLine + (expanded ? 3 : 2));
+            const source = beforeTicket.join('\n');
+            assert.match(lines[keyLine + 1], /^countdown value = \d+/);
+            assert.doesNotMatch(source, /(?:Produced|Consuming) NewSessionTicket/);
+            const i = one(source);
+            const { handshake } = i.negotiation;
+            assert.deepEqual([i.outcome, handshake.status, handshake.basis],
+                ['success', 'completed', 'tls13-application-keys'], fixture);
+            const { startLine, endLine } = handshake.completionEvidence.at(-1);
+            assert.deepEqual([startLine, endLine], [keyLine + 1, keyLine + (expanded ? 2 : 1)], fixture);
+            assert.ok(i.rawLines.includes(lines[keyLine + 1]), fixture);
+            if (expanded) {
+                const incomplete = beforeTicket.filter((line, index) => index !== keyLine + 1);
+                const later = log('Negotiated protocol version: TLSv1.3');
+                const truncated = one(...incomplete, later);
+                assert.equal(truncated.negotiation.handshake.status, 'incomplete', fixture);
+                assert.ok(truncated.observedRecords.some(record => record.message === 'Negotiated protocol version: TLSv1.3'), fixture);
+                assert.ok(truncated.rawLines.includes(lines[keyLine]), fixture);
+                beforeTicket[keyLine] = beforeTicket[keyLine].replace(`KeyLimit ${direction}`, `KeyLimit ${side === 'client' ? 'read' : 'write'}`);
+                assert.equal(one(...beforeTicket).negotiation.handshake.status, 'incomplete', fixture);
+            }
+        }
+    }
+});
+
 test('protocol conflicts and incomplete or mis-scoped fields preserve uncertainty', () => {
     const value = one(client(), server(), log('Negotiated protocol version: TLSv1.2')).negotiation;
     assert.equal(value.protocol.selected.status, 'inconsistent');
@@ -236,6 +267,34 @@ test('protocol conflicts and incomplete or mis-scoped fields preserve uncertaint
     const fake = one(client(), payload('Consuming ServerHello handshake message', '"ServerHello": {}')
         + '\n"ServerHello": { "extensions": ["supported_versions (43)": {"selected version": [TLSv1.3]}] }').negotiation;
     missing(fake.protocol.selected);
+});
+
+test('ServerHello selection uses only the open logger envelope and preserves unscoped raw lines', () => {
+    const [header, ...body] = server().split('\n');
+    const expanded = ['{', '  "logger": "javax.net.ssl",', '  "thread id": "30",',
+        '  "thread name": "test-worker",', '  "time": "2026-12-09 12:00:00.001 UTC",',
+        '  "message": "Consuming ServerHello handshake message"', '}'].join('\n');
+    for (const empty of [header.slice(0, -2), `${header}\n)`, expanded]) {
+        const i = one(client(), empty, ...body, complete);
+        const n = i.negotiation;
+        assert.deepEqual([i.tlsVersion, i.cipherSuite], [null, null]);
+        for (const fact of [n.protocol.selected, n.cipherSuite, n.selectedGroup, n.keyExchange]) missing(fact);
+        assert.ok(body.every(line => i.rawLines.includes(line)));
+        assert.doesNotMatch(copyTlsSecuritySummary(n, null, 'en'), /TLS 1.3 with hybrid|ML-KEM-768/);
+    }
+    const inline = `${header}${body[0]}\n${body.slice(1).join('\n')}`;
+    const closedInline = log('Consuming ServerHello handshake message ("ServerHello": {"server version":"TLSv1.2", "extensions":[]})');
+    for (const message of [server(), inline]) {
+        const source = [client(), message, complete].join('\n');
+        const i = one(source);
+        assert.deepEqual([i.tlsVersion, i.cipherSuite], ['TLSv1.3', 'TLS_AES_256_GCM_SHA384']);
+        assert.equal(i.negotiation.selectedGroup.value.name, 'X25519MLKEM768');
+        const { startLine } = i.negotiation.selectedGroup.evidence[0];
+        assert.match(source.split('\n')[startLine - 1], /"named group": X25519MLKEM768/);
+    }
+    const i = one(client(), closedInline, ...body, complete);
+    assert.equal(i.tlsVersion, 'TLSv1.2');
+    missing(i.negotiation.selectedGroup);
 });
 
 test('a later TLS 1.3 diagnostic conflicts with a complete TLS 1.2 ServerHello', () => {

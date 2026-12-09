@@ -604,7 +604,8 @@ export function splitIntoInteractionsFromLines(lines, { sourceId = 'source:0', s
     };
     for (const record of records) {
         const pl = record.pl;
-        const event = readTlsHandshakeRecord(record);
+        const bodyEnd = tlsRecordBodyEnd(record.rawLines, { format: pl.format, message: pl.msg, prefixLength: record.prefixLength });
+        const event = readTlsHandshakeRecord(record, bodyEnd);
         const key = pl.tid ? 'tid:' + pl.tid.toUpperCase() : 'legacy';
         let current = currentByThread.get(key);
         const clientHello = event?.kind === 'clienthello';
@@ -636,7 +637,6 @@ export function splitIntoInteractionsFromLines(lines, { sourceId = 'source:0', s
         if (isolatedPredecessor) orphanBefore.set(current, isolatedPredecessor);
         if (boundaryWarning) current.markCorrelationAmbiguous(boundaryWarning, pl.format === 'legacy' ? 'ambiguous-legacy' : 'ambiguous-thread');
         const rawStart = current.rawLines.length;
-        const bodyEnd = tlsRecordBodyEnd(record.rawLines, { format: pl.format, message: pl.msg, prefixLength: record.prefixLength });
         current.observedRecords.push({
             message: pl.msg, epochMillis: pl.epochMillis, tsRaw: pl.tsRaw,
             format: pl.format, prefixLength: record.prefixLength, rawStart,
