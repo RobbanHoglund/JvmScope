@@ -9,7 +9,7 @@ export function createTlsAnalysisClient(createWorker = createTlsWorker) {
         job.worker.terminate();
         job.resolve(null);
     }
-    function analyze(text) {
+    function analyze(text, sourceName) {
         cancel();
         return new Promise((resolve, reject) => {
             let worker;
@@ -35,7 +35,7 @@ export function createTlsAnalysisClient(createWorker = createTlsWorker) {
                 finish(new Error(event.message || 'The TLS analysis worker failed.'));
             };
             worker.onmessageerror = () => finish(new Error('The TLS analysis worker response could not be read.'));
-            try { worker.postMessage({ text }); } catch (error) { finish(error); }
+            try { worker.postMessage({ text, ...(sourceName ? { sourceName } : {}) }); } catch (error) { finish(error); }
         });
     }
     return Object.freeze({ analyze, cancel });

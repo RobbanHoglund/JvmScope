@@ -20,6 +20,8 @@ import { createLatestInputRequestGate } from './tda/input-request.js';
 import { createTlsFilters, selectTlsEntries, facetKey, interactionTime, failureLabel } from './tls-analysis-model.js';
 import { createTlsAnalysisView } from './tls-analysis-view.js';
 import { createTlsInspector } from './tls-inspector-view.js';
+import { copyTlsSecuritySummary, tlsSecurityText } from './tls-security-copy.js';
+import { renderTlsRuntimeOnly, toggleTlsEvidence } from './tls-security-view.js';
 import { bindTlsWorkspace } from './tls-workspace.js';
 import { tlsDiagnosis, tlsObservedSequence, reconcileTlsSelection } from './tls-sequence-model.js';
 
@@ -75,6 +77,7 @@ let allInteractions = [];
 let filteredInteractions = [];
 let lastLoadedText = '';
 let lastLoadedSourceId = null;
+let captureRuntime = null;
 let sortState = { key: 'startTs', dir: 'desc' };
 let directionFilter = 'all';
 let analysisEntries = [];
@@ -82,8 +85,28 @@ let parsedAt = null;
 let selectedInteraction = null;
 const aiAnalysis = createAiAnalysisView(() => tlsAiEvidence({ interactions: allInteractions, selected: selectedInteraction, name: UI.fileName.textContent }));
 let autoSelectInteraction = false;
+const runtimeOnly = document.getElementById('tlsRuntimeOnly');
+function readSourceLine(line) {
+    return Number.isSafeInteger(line) && line > 0 ? lastLoadedText.split(/\r\n|\n|\r/, line)[line - 1] : null;
+}
+runtimeOnly.addEventListener('click', async event => {
+    const button = event.target.closest('button');
+    if (toggleTlsEvidence(button)) return;
+    const line = Number(button?.dataset.negotiationLine);
+    if (!Number.isSafeInteger(line) || line < 1) return;
+    const preview = runtimeOnly.querySelector('.tls-security-preview');
+    const raw = readSourceLine(line);
+    if (!raw) return;
+    preview.hidden = false;
+    preview.textContent = `L${line} · ${raw.trim().slice(0, 180)}`;
+    if (isVsCode() && lastLoadedSourceId) {
+        try { await openSourceLocation({ sourceId: lastLoadedSourceId, startLine: line, endLine: line }); }
+        catch (error) { if (preview.isConnected) preview.textContent = error.message; }
+    } else preview.focus();
+});
 const inspector = createTlsInspector({ root: document.getElementById('tlsInspector'),
     onDetails: openModalForInteraction, onStep: stepInteraction, copy: copyToClipboard,
+    readSourceLine,
     hasSource: () => isVsCode() && Boolean(lastLoadedSourceId),
     onSource: line => openSourceLocation({ sourceId: lastLoadedSourceId, startLine: line, endLine: line }) });
 const filters = createTlsFilters();
@@ -198,7 +221,7 @@ function applyFiltersSortAndRender() {
 }
 
 function renderInspector() {
-    inspector.render(selectedInteraction, filteredInteractions.indexOf(selectedInteraction), filteredInteractions.length);
+    inspector.render(selectedInteraction, filteredInteractions.indexOf(selectedInteraction), filteredInteractions.length, captureRuntime);
 }
 
 const hostNavigation = createHostNavigation(({interaction,eventIndex}) => {
@@ -379,6 +402,14 @@ function renderTable(items) {
         const sni = it.sni || '—';
         const tls = it.tlsVersion || missingFact;
         const cipher = it.cipherSuite || missingFact;
+        const negotiation = it.negotiation;
+        const group = negotiation?.selectedGroup?.value;
+        const keyExchange = negotiation?.keyExchange;
+        const coverage = tlsSecurityText('en', negotiation?.handshake.status || 'incomplete');
+        const groupSummary = group ? `${group.name} · ${keyExchange?.value || 'unclassified'}`
+            : negotiation?.selectedGroup?.status === 'not-applicable' ? 'PSK without key share'
+                : negotiation?.selectedGroup?.status === 'inconsistent' ? 'Conflicting group evidence' : '';
+        const groupTooltip = `${groupSummary || 'Group not captured'} · ${coverage}`;
 
         const warn = it.warnCount || 0;
         const warnCell = warn > 0
@@ -412,7 +443,7 @@ function renderTable(items) {
               <td class="mono-small cell-cert" data-tooltip-title="Client certificate selected" data-tooltip-body="${escapeAttr(clientCertTooltipBody(it))}">
                 ${diagnosticCellHtml(clientCert)}
 		  </td>
-              <td class="mono-small cell-cipher" data-tooltip-title="Cipher suite" data-tooltip-body="${escapeAttr(cipherTooltipBody(it))}">${diagnosticCellHtml(cipher)}</td>
+              <td class="mono-small cell-cipher" data-tooltip-title="Cipher suite" data-tooltip-body="${escapeAttr(cipherTooltipBody(it))}">${diagnosticCellHtml(cipher)}${groupSummary ? `<span class="tls-row-security" title="${escapeAttr(groupTooltip)}">${escapeHtml(groupSummary)}</span>` : ''}</td>
               <td class="mono-small cell-start cell-truncate" title="${escapeAttr(fmtStart(it.startTsRaw))}">${escapeHtml(interactionTime(it) ? fmtStart(it.startTsRaw) : 'No reliable clock')}</td>
 		  <td class="mono-small">${escapeHtml(fmtDuration(it.durationMs))}</td>
 		  <td class="mono-small right">${threadCount}</td>
@@ -427,7 +458,7 @@ function renderTable(items) {
             }
 		  </div>
 		</td>
-        <td class="tls-diagnosis-cell" title="${escapeAttr(it.failureReason || it.outcomeDetail || tlsDiagnosis(it))}"><strong>${escapeHtml(tlsDiagnosis(it))}</strong><span>${escapeHtml(last ? `${last.action} · ${last.title}` : 'No handshake messages captured')}</span></td>
+        <td class="tls-diagnosis-cell" title="${escapeAttr(it.failureReason || it.outcomeDetail || tlsDiagnosis(it))}"><strong>${escapeHtml(tlsDiagnosis(it))}</strong><span${groupSummary ? ` class="tls-row-security" title="${escapeAttr(groupTooltip)}"` : ''}>${escapeHtml(groupSummary || (last ? `${last.action} · ${last.title}` : 'No handshake messages captured'))}</span></td>
       </tr>
     `;
     });
@@ -605,7 +636,7 @@ function openModalForInteraction(id) {
 		const postHandshakeEvidenceBlock = postHandshakeEvidenceItems.length
 		    ? `
 		      <div class="block">
-		        <h3>Diagnostics after the observed Finished exchange</h3>
+		        <h3>Diagnostics after local handshake completion</h3>
 		        <pre class="body-pre">${escapeHtml(postHandshakeEvidenceItems.join('\n'))}</pre>
 		      </div>
 		    `
@@ -736,6 +767,7 @@ function buildSummaryText(it) {
         for (const w of it.warningHighlights) out += `  - ${w}\n`;
     }
     out += `Line count: ${(it.rawLines || []).length}\n`;
+    out += '\n' + copyTlsSecuritySummary(it.negotiation, captureRuntime, inspector.securityLanguage()) + '\n';
     out += '\n=== Raw Lines ===\n';
     for (const l of it.rawLines || []) out += `${l}\n`;
     return out;
@@ -913,7 +945,7 @@ async function loadTlsExample(sample) {
     try {
         const text = await readExample(sample, { signal: controller.signal });
         if (!inputRequestGate.isCurrent(requestId)) return;
-        const prepared = await analysisClient.analyze(text);
+        const prepared = await analysisClient.analyze(text, sample.filename);
         if (!prepared || !inputRequestGate.isCurrent(requestId)) return;
         if (!prepared.analysis.interactions.length) throw new Error('The downloaded file did not contain a supported TLS trace.');
         await loadText(text, sample.filename, requestId, prepared);
@@ -938,6 +970,9 @@ UI.clearBtn.addEventListener('click', () => {
     setLoading(false);
     lastLoadedText = '';
     lastLoadedSourceId = null;
+    captureRuntime = null;
+    runtimeOnly.hidden = true;
+    runtimeOnly.replaceChildren();
     hostNavigation.publish(null);
     syncSourceLinks([]);
     allInteractions = [];
@@ -1041,7 +1076,7 @@ async function loadText(text, name, requestId = beginInputRequest(), exampleAnal
     UI.tableScroll.scrollTop = 0;
 
     try {
-        const prepared = exampleAnalysis || await analysisClient.analyze(text);
+        const prepared = exampleAnalysis || await analysisClient.analyze(text, name);
         if (!prepared || !inputRequestGate.isCurrent(requestId)) return;
         const { analysis, entries } = prepared;
         retireCaptureDialogs();
@@ -1051,6 +1086,9 @@ async function loadText(text, name, requestId = beginInputRequest(), exampleAnal
         UI.fileName.textContent = name;
         UI.fileName.title = name;
         allInteractions = analysis.interactions;
+        captureRuntime = analysis.runtime ?? null;
+        runtimeOnly.hidden = allInteractions.length > 0 || !captureRuntime?.hasMetadata;
+        runtimeOnly.innerHTML = runtimeOnly.hidden ? '' : renderTlsRuntimeOnly(captureRuntime, inspector.securityLanguage());
         if (isVsCode()) hostNavigation.publish(createTlsNavigation(name, allInteractions));
         selectedInteraction = null;
         autoSelectInteraction = true;

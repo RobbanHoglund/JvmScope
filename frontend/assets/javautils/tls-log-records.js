@@ -1,5 +1,5 @@
 // SunJSSE console output is not JSON and is not a stable public API.
-const COMPACT = /^javax\.net\.ssl\|(?<level>[^|]+)\|(?<tid>[^|]+)\|(?<thread>.*?)\|(?<ts>\d{4}-\d{2}-\d{2} [^|]+)\|(?<src>[^|]*)\|(?<msg>.*)$/;
+const COMPACT = /^\s*javax\.net\.ssl\|(?<level>[^|]+)\|(?<tid>[^|]*)\|(?<thread>.*?)\|(?<ts>\d{4}-\d{2}-\d{2} [^|]+)\|(?<src>[^|]*)\|(?<msg>.*)$/i;
 const LEGACY_RECORD = /^(?<thread>.+?),\s*(?<action>READ|WRITE):\s*(?:TLSv?\d(?:\.\d)?|SSLv\d)/;
 
 export function parseTsUtcMillis(raw) {
@@ -21,7 +21,8 @@ export function parseTsUtcMillis(raw) {
 
 export function parseLine(line) {
     const groups = String(line).match(COMPACT)?.groups;
-    return groups ? { ...groups, tsRaw: groups.ts, epochMillis: parseTsUtcMillis(groups.ts), format: 'compact' } : null;
+    return groups ? { ...groups, tid: groups.tid.trim(), msg: groups.msg.trim(),
+        tsRaw: groups.ts, epochMillis: parseTsUtcMillis(groups.ts), format: 'compact' } : null;
 }
 
 export function readTlsRecords(input) {
@@ -39,8 +40,8 @@ export function readTlsRecords(input) {
                 if (field) fields[field[1]] = field[2];
                 if (field?.[1] === 'message') { prefixEnd = j; break; }
             }
-            if (fields.message != null && fields['thread id'] != null) pl = {
-                msg: fields.message, thread: fields['thread name'], tid: fields['thread id'],
+            if (fields.message != null) pl = {
+                msg: fields.message.trim(), thread: fields['thread name'], tid: fields['thread id']?.trim() || null,
                 tsRaw: fields.time, epochMillis: parseTsUtcMillis(fields.time), src: fields.caller, format: 'expanded',
             };
         }
@@ -75,10 +76,12 @@ export function readTlsRecords(input) {
         } else if (/^\*\*\* CertificateRequest/.test(line)) {
             sawCertificateRequest = true;
             message = 'CertificateRequest handshake message';
+        } else if (/^\*\*\* (?:ECDH|DH) ServerKeyExchange\b/i.test(line)) {
+            message = `${role === 'server' ? 'Produced' : 'Consuming'} ${line.slice(4).trim()} handshake message`;
         } else if (/^\*\*\* Certificate chain/.test(line)) {
             message = sawCertificateRequest ? `${role === 'server' ? 'Consuming' : 'Produced'} client Certificate message` : 'Server Certificate message';
         }
-        else if (record || /(?:SEND|RECV).*ALERT:|handling exception:|SSLHandshakeException:/.test(line)) message = line;
+        else if (record || /(?:SEND|RECV).*ALERT:|handling exception:|SSLHandshakeException:|^%% Cached (?:client|server) session:|^Found trusted certificate:/.test(line)) message = line;
         if (record?.action === 'WRITE' && role == null && pendingHello) {
             pendingHello.pl.msg = 'Produced ClientHello handshake message';
             pendingHello = null;

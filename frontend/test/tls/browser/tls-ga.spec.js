@@ -55,7 +55,7 @@ test('keyboard sorting exposes its direction and resets correctly when another c
 test('truncated fatal-alert evidence drives the row, failure facet, inspector and full details consistently', async ({ page }) => {
     await page.locator('#tlsInvestigateColumns').dispatchEvent('click');
     const text = [log('Produced ClientHello handshake message'), log('Consuming server Finished handshake message'),
-        log('Produced client Finished handshake message'), log('Received alert message ('),
+        log('Produced client Finished handshake message'), log('Handshake completed'), log('Received alert message ('),
         '"Alert": {', '"level": "fatal",', '"description": "certificate_required"', '}'].join('\n');
     await upload(page, text);
     await expect(page.locator('#tlsTableBody')).toContainText('failure');
@@ -75,9 +75,10 @@ test('reversed and incomplete clocks are excluded from periods without hiding ev
     await page.locator('#tlsInvestigateColumns').dispatchEvent('click');
     for (const clock of ['09:59:59.000 UTC', '10:00:01.000 CST']) {
         await upload(page, [log('Produced ClientHello handshake message'), log('Consuming server Finished handshake message', clock),
-            log('Produced client Finished handshake message', '10:00:02.000 UTC')].join('\n'));
+            log('Produced client Finished handshake message', '10:00:02.000 UTC'),
+            log('Handshake completed', '10:00:02.000 UTC')].join('\n'));
         await expect(page.locator('#tlsTimelineEmpty')).toBeVisible();
-        await expect(page.locator('#tlsInspector')).toContainText('Finished exchange observed');
+        await expect(page.locator('#tlsInspector')).toContainText('Local handshake completion observed');
         await expect(page.locator('.tls-inspector-facts')).toContainText('Observed span Not captured');
         await expect(page.locator('.tls-coverage')).toContainText('period filtering unavailable');
         await page.locator('#tlsPeriodMenu > summary').click();

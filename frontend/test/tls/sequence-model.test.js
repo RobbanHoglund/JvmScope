@@ -110,17 +110,17 @@ test('expanded logger events link to their message field, not a different header
 
 test('post-handshake transport diagnostics stay separate from handshake failure', () => {
     const [it] = parse(hello(), line('Consuming server Finished handshake message'), line('Produced client Finished handshake message'),
-        line('java.net.SocketException: Connection reset'));
+        line('Handshake completed'), line('java.net.SocketException: Connection reset'));
     const event = tlsObservedSequence(it).at(-1);
     assert.equal(it.outcome, 'success');
     assert.equal(event.kind, 'transport');
     assert.equal(event.postHandshake, true);
-    assert.equal(tlsDiagnosis(it), 'Finished exchange observed');
+    assert.equal(tlsDiagnosis(it), 'Local handshake completion observed');
 });
 
 test('a received fatal alert after local completion remains a failed interaction', () => {
     const [it] = parse(hello(), line('Consuming server Finished handshake message'), line('Produced client Finished handshake message'),
-        line('Received fatal alert: certificate_required'));
+        line('Handshake completed'), line('Received fatal alert: certificate_required'));
     assert.equal(it.outcome, 'failure');
     assert.equal(tlsObservedSequence(it).at(-1).kind, 'failure');
     assert.equal(tlsObservedSequence(it).at(-1).action, 'Received');
@@ -129,7 +129,7 @@ test('a received fatal alert after local completion remains a failed interaction
 
 test('certificate-selection hints stay visible without asserting a failed handshake', () => {
     const [it] = parse(hello(), line('No X.509 cert selected for EC'), line('No available authentication scheme'),
-        line('Consuming server Finished handshake message'), line('Produced client Finished handshake message'));
+        line('Consuming server Finished handshake message'), line('Produced client Finished handshake message'), line('Handshake completed'));
     assert.equal(it.outcome, 'success');
     const hints = tlsObservedSequence(it).filter(event => event.kind === 'hint');
     assert.equal(hints.length, 2);
@@ -248,7 +248,7 @@ test('the isolated client exchange exception requires a fresh ordered compatible
         assert.deepEqual(pair.map(i => i.outcome), ['unknown', 'unknown']);
         assert.deepEqual(pair.map(i => i.correlationQuality), ['ambiguous-thread', 'ambiguous-thread']);
     }
-    const valid = parse(old, ...start, line('Produced ECDHE ClientKeyExchange handshake message'), ...end);
+    const valid = parse(old, ...start, line('Produced ECDHE ClientKeyExchange handshake message'), ...end, line('Handshake completed'));
     assert.deepEqual(valid.map(i => i.outcome), ['unknown', 'success']);
     assert.deepEqual(valid.map(i => i.correlationQuality), ['thread-based', 'thread-based']);
 
@@ -360,10 +360,10 @@ test('TLS version and resumption evidence are ordered, negotiated and direction-
         assert.ok(pair.every(i => i.correlationQuality === 'ambiguous-thread'), name);
         assert.equal(pair[1].orphanBoundaryEvidence, undefined, name);
     }
-    const resumed = parse(orphan, ...sameIds, v12, ...finished);
+    const resumed = parse(orphan, ...sameIds, v12, ...finished, line('Handshake completed'));
     assert.deepEqual(resumed.map(i => i.outcome), ['unknown', 'success']);
     assert.equal(resumed[1].orphanBoundaryEvidence.basis, 'tls12-resumed-session-id');
-    const tls13 = parse(orphan, ...start, v13, ee, ...finished);
+    const tls13 = parse(orphan, ...start, v13, ee, ...finished, line('Handshake completed'));
     assert.deepEqual(tls13.map(i => i.outcome), ['unknown', 'success']);
     assert.equal(tls13[1].orphanBoundaryEvidence.basis, 'tls13-encrypted-extensions');
     const rejected = parse(orphan, ...start, v13, ee, certFailure);

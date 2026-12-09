@@ -7,8 +7,9 @@ import { clientCertDisplay, certificateAuthoritiesDisplay, clientCertificateDeta
 const line = (message, { tid = 'A', thread = 'worker', time = '12:00:00.000', zone = 'UTC' } = {}) =>
     `javax.net.ssl|DEBUG|${tid}|${thread}|2026-09-08 ${time} ${zone}|Handshake.java:1|${message}`;
 const client = options => line('Produced ClientHello handshake message (', options) + '\n"client version": "TLSv1.2",\n"cipher suites": [TLS_AES_128_GCM_SHA256]\n)';
-const server = options => line('Consuming ServerHello handshake message (', options) + '\n"server version": "TLSv1.2",\n"cipher suite": "TLS_AES_256_GCM_SHA384",\n"selected version": [TLSv1.3]\n)';
-const finished = options => [line('Consuming server Finished handshake message', options), line('Produced client Finished handshake message', options)].join('\n');
+const server = options => line('Consuming ServerHello handshake message (', options) + '\n"ServerHello": {\n"server version": "TLSv1.2",\n"cipher suite": "TLS_AES_256_GCM_SHA384",\n"extensions": ["supported_versions (43)": {"selected version": [TLSv1.3]}]\n}\n)';
+const finishedPair = options => [line('Consuming server Finished handshake message', options), line('Produced client Finished handshake message', options)].join('\n');
+const finished = options => [finishedPair(options), line('Handshake completed', options)].join('\n');
 const parse = (...parts) => analyzeTlsLog(parts.join('\n')).interactions;
 
 test('structured fatal alerts establish failure and origin without a following exception, including after completion', () => {
@@ -73,10 +74,11 @@ test('a truncated TLS 1.3 compatibility ServerHello does not claim TLS 1.2', () 
     assert.equal(it.outcome, 'unknown');
 });
 
-test('one Finished or two duplicate Finished messages do not prove completion', () => {
+test('Finished observations alone do not prove completion', () => {
     for (const messages of [[line('Consuming server Finished handshake message')], [line('Produced client Finished handshake message'), line('Produced client Finished handshake message')]]) {
         assert.equal(parse(client(), ...messages)[0].outcome, 'unknown');
     }
+    assert.equal(parse(client(), finishedPair())[0].outcome, 'unknown');
     assert.equal(parse(client(), finished())[0].outcome, 'success');
 });
 

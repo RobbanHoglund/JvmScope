@@ -114,11 +114,22 @@ export function tlsAiEvidence({ interactions, selected, name }) {
             ...(!selected ? { captureOutcomeCounts: outcomeCounts } : {}),
             interactions: items.map((it, i) => {
                 const sequence = sequences[i].filter((e, index) => index < eventLimit || e.kind === 'failure');
+                const n = it.negotiation;
+                const choice = n?.selectedGroup;
                 return {
                     id: it.id, outcome: it.outcome, diagnosis: clip(tlsDiagnosis(it)),
                     correlationQuality: it.correlationQuality, correlationWarnings: it.correlationWarnings?.slice(0, 10).map(x => clip(x, 240)),
                     coverage: tlsCaptureCoverage(it), direction: it.direction,
                     protocol: it.tlsVersion, cipher: clip(it.negotiatedCipherSuite, 240),
+                    ...(n ? { negotiatedSecurity: {
+                        protocolStatus: n.protocol?.selected.status || 'unknown',
+                        group: clip(choice?.value?.name, 120), keyExchange: n.keyExchange?.value ?? n.keyExchange?.status ?? 'unknown',
+                        postQuantumComponent: choice?.value?.postQuantum ?? null,
+                        serverSignature: clip(n.authentication?.server.signature.value?.scheme, 100),
+                        serverSignatureClass: n.authentication?.server.signature.value?.classification ?? 'unknown',
+                        handshakeStatus: n.handshake.status, trust: n.validation?.trust.value ?? n.validation?.trust.status ?? 'unknown',
+                        groupSourceLines: (choice?.evidence || []).slice(0, 4).map(ref => ref.startLine),
+                    } } : {}),
                     peerHost: clip(it.peerHost, 240), sni: clip(it.sni, 240),
                     start: it.startTsRaw, end: it.endTsRaw, timeQuality: it.timeQuality,
                     failureReason: clip(it.failureReason),

@@ -6,19 +6,19 @@ javax.net.ssl|DEBUG|01|outbound-tls12|2026-08-31 08:00:00.180 GMT|null:-1|Negoti
 javax.net.ssl|DEBUG|01|outbound-tls12|2026-08-31 08:00:00.320 GMT|null:-1|Handshake completed
 javax.net.ssl|DEBUG|02|outbound-tls13|2026-08-31 08:00:04.000 UTC|null:-1|Produced ClientHello handshake message ("ClientHello": {"client version" : "TLSv1.3"})
 javax.net.ssl|DEBUG|02|outbound-tls13|2026-08-31 08:00:04.010 UTC|null:-1|extension server_name, type=host_name (0), value=h2.example.com
-javax.net.ssl|DEBUG|02|outbound-tls13|2026-08-31 08:00:04.050 UTC|null:-1|Consuming ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.3"})
+javax.net.ssl|DEBUG|02|outbound-tls13|2026-08-31 08:00:04.050 UTC|null:-1|Consuming ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.2", "extensions": ["supported_versions (43)": {"selected version": [TLSv1.3]}]})
 javax.net.ssl|DEBUG|02|outbound-tls13|2026-08-31 08:00:04.090 UTC|null:-1|Negotiated cipher suite: TLS_AES_256_GCM_SHA384
 javax.net.ssl|DEBUG|02|outbound-tls13|2026-08-31 08:00:04.100 UTC|null:-1|application_layer_protocol_negotiation (16): [h2]
 javax.net.ssl|DEBUG|02|outbound-tls13|2026-08-31 08:00:04.240 UTC|null:-1|Handshake completed
 javax.net.ssl|DEBUG|03|server-worker-1|2026-08-31 10:00:08.000 CEST|null:-1|Consuming ClientHello handshake message ("ClientHello": {"client version" : "TLSv1.3"})
 javax.net.ssl|DEBUG|03|server-worker-1|2026-08-31 10:00:08.010 CEST|null:-1|extension server_name, type=host_name (0), value=inbound.example.com
 javax.net.ssl|DEBUG|03|server-worker-1|2026-08-31 10:00:08.020 CEST|null:-1|peer host: 192.0.2.44
-javax.net.ssl|DEBUG|03|server-worker-1|2026-08-31 10:00:08.060 CEST|null:-1|Produced ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.3"})
+javax.net.ssl|DEBUG|03|server-worker-1|2026-08-31 10:00:08.060 CEST|null:-1|Produced ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.2", "extensions": ["supported_versions (43)": {"selected version": [TLSv1.3]}]})
 javax.net.ssl|DEBUG|03|server-worker-1|2026-08-31 10:00:08.180 CEST|null:-1|Negotiated cipher suite: TLS_AES_128_GCM_SHA256
 javax.net.ssl|DEBUG|03|server-worker-1|2026-08-31 10:00:08.260 CEST|null:-1|Handshake completed
 javax.net.ssl|DEBUG|04|mtls-success|2026-08-31 09:00:12.000 CET|null:-1|Produced ClientHello handshake message ("ClientHello": {"client version" : "TLSv1.3"})
 javax.net.ssl|DEBUG|04|mtls-success|2026-08-31 09:00:12.010 CET|null:-1|extension server_name, type=host_name (0), value=mtls-success.example.com
-javax.net.ssl|DEBUG|04|mtls-success|2026-08-31 09:00:12.050 CET|null:-1|Consuming ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.3"})
+javax.net.ssl|DEBUG|04|mtls-success|2026-08-31 09:00:12.050 CET|null:-1|Consuming ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.2", "extensions": ["supported_versions (43)": {"selected version": [TLSv1.3]}]})
 javax.net.ssl|DEBUG|04|mtls-success|2026-08-31 09:00:12.080 CET|null:-1|Consuming CertificateRequest handshake message (
 "certificate authorities": [
   "CN=Example Root CA, O=Example, C=SE",
@@ -80,7 +80,7 @@ javax.net.ssl|DEBUG|15|expired-certificate|2026-08-31 08:00:56.010 GMT|null:-1|e
 javax.net.ssl|ERROR|15|expired-certificate|2026-08-31 08:00:56.120 GMT|null:-1|Fatal (CERTIFICATE_EXPIRED): Received fatal alert: certificate_expired
 javax.net.ssl|DEBUG|16|incomplete-capture|2026-08-31 08:01:00.000 GMT+00:00|null:-1|Produced ClientHello handshake message ("ClientHello": {"client version" : "TLSv1.3"})
 javax.net.ssl|DEBUG|16|incomplete-capture|2026-08-31 08:01:00.010 GMT+00:00|null:-1|extension server_name, type=host_name (0), value=incomplete.example.com
-javax.net.ssl|DEBUG|16|incomplete-capture|2026-08-31 08:01:00.100 GMT+00:00|null:-1|Consuming ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.3"})
+javax.net.ssl|DEBUG|16|incomplete-capture|2026-08-31 08:01:00.100 GMT+00:00|null:-1|Consuming ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.2", "extensions": ["supported_versions (43)": {"selected version": [TLSv1.3]}]})
 javax.net.ssl|DEBUG|17|clean-close|2026-08-31 08:01:04.000 +00:00|null:-1|Produced ClientHello handshake message ("ClientHello": {"client version" : "TLSv1.2"})
 javax.net.ssl|DEBUG|17|clean-close|2026-08-31 08:01:04.100 +00:00|null:-1|Consuming ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.2"})
 javax.net.ssl|DEBUG|17|clean-close|2026-08-31 08:01:04.180 +00:00|null:-1|Handshake completed
@@ -92,13 +92,13 @@ javax.net.ssl|DEBUG|19|interleaved-server|2026-08-31 08:01:08.010 GMT|null:-1|Co
 javax.net.ssl|DEBUG|18|interleaved-client|2026-08-31 08:01:08.020 GMT|null:-1|extension server_name, type=host_name (0), value=parallel.example.com
 javax.net.ssl|DEBUG|19|interleaved-server|2026-08-31 08:01:08.030 GMT|null:-1|extension server_name, type=host_name (0), value=denied.example.com
 javax.net.ssl|DEBUG|19|interleaved-server|2026-08-31 08:01:08.040 GMT|null:-1|peer host: 198.51.100.27
-javax.net.ssl|DEBUG|18|interleaved-client|2026-08-31 08:01:08.080 GMT|null:-1|Consuming ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.3"})
+javax.net.ssl|DEBUG|18|interleaved-client|2026-08-31 08:01:08.080 GMT|null:-1|Consuming ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.2", "extensions": ["supported_versions (43)": {"selected version": [TLSv1.3]}]})
 javax.net.ssl|ERROR|19|interleaved-server|2026-08-31 08:01:08.090 GMT|null:-1|Fatal (ACCESS_DENIED): Received fatal alert: access_denied
 javax.net.ssl|DEBUG|18|interleaved-client|2026-08-31 08:01:08.130 GMT|null:-1|Negotiated cipher suite: TLS_CHACHA20_POLY1305_SHA256
 javax.net.ssl|DEBUG|18|interleaved-client|2026-08-31 08:01:08.200 GMT|null:-1|Handshake completed
 javax.net.ssl|DEBUG|20|resumed-session|2026-08-31 08:01:12.000 GMT|null:-1|Produced ClientHello handshake message ("ClientHello": {"client version" : "TLSv1.3"})
 javax.net.ssl|DEBUG|20|resumed-session|2026-08-31 08:01:12.010 GMT|null:-1|extension server_name, type=host_name (0), value=resumed.example.com
-javax.net.ssl|DEBUG|20|resumed-session|2026-08-31 08:01:12.040 GMT|null:-1|Consuming ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.3"})
+javax.net.ssl|DEBUG|20|resumed-session|2026-08-31 08:01:12.040 GMT|null:-1|Consuming ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.2", "extensions": ["supported_versions (43)": {"selected version": [TLSv1.3]}]})
 javax.net.ssl|DEBUG|20|resumed-session|2026-08-31 08:01:12.060 GMT|null:-1|Resuming session: pre_shared_key selected_identity=0
 javax.net.ssl|DEBUG|20|resumed-session|2026-08-31 08:01:12.080 GMT|null:-1|Negotiated cipher suite: TLS_AES_128_GCM_SHA256
 javax.net.ssl|DEBUG|20|resumed-session|2026-08-31 08:01:12.140 GMT|null:-1|Handshake completed
@@ -150,10 +150,10 @@ javax.net.ssl|DEBUG|33|peer-close|2026-08-31 08:02:04.010 GMT|null:-1|extension 
 javax.net.ssl|ERROR|33|peer-close|2026-08-31 08:02:04.080 GMT|null:-1|Connection closed by peer
 javax.net.ssl|DEBUG|34|hostname-mismatch|2026-08-31 08:02:08.000 GMT|null:-1|Produced ClientHello handshake message ("ClientHello": {"client version" : "TLSv1.3"})
 javax.net.ssl|DEBUG|34|hostname-mismatch|2026-08-31 08:02:08.010 GMT|null:-1|extension server_name, type=host_name (0), value=api.example.com
-javax.net.ssl|DEBUG|34|hostname-mismatch|2026-08-31 08:02:08.060 GMT|null:-1|Consuming ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.3"})
+javax.net.ssl|DEBUG|34|hostname-mismatch|2026-08-31 08:02:08.060 GMT|null:-1|Consuming ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.2", "extensions": ["supported_versions (43)": {"selected version": [TLSv1.3]}]})
 javax.net.ssl|DEBUG|34|hostname-mismatch|2026-08-31 08:02:08.090 GMT|null:-1|"Certificates": [{"certificate" : {"subject" : "CN=other.example.com, O=Example Corp"}}]
 javax.net.ssl|ERROR|34|hostname-mismatch|2026-08-31 08:02:08.120 GMT|null:-1|javax.net.ssl.SSLHandshakeException: java.security.cert.CertificateException: No subject alternative DNS name matching api.example.com found.
 javax.net.ssl|DEBUG|35|internal-error|2026-08-31 08:02:12.000 GMT|null:-1|Produced ClientHello handshake message ("ClientHello": {"client version" : "TLSv1.3"})
 javax.net.ssl|DEBUG|35|internal-error|2026-08-31 08:02:12.010 GMT|null:-1|extension server_name, type=host_name (0), value=internal-error.example.com
-javax.net.ssl|DEBUG|35|internal-error|2026-08-31 08:02:12.060 GMT|null:-1|Consuming ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.3"})
+javax.net.ssl|DEBUG|35|internal-error|2026-08-31 08:02:12.060 GMT|null:-1|Consuming ServerHello handshake message ("ServerHello": {"server version" : "TLSv1.2", "extensions": ["supported_versions (43)": {"selected version": [TLSv1.3]}]})
 javax.net.ssl|ERROR|35|internal-error|2026-08-31 08:02:12.110 GMT|null:-1|Fatal (INTERNAL_ERROR): Received fatal alert: internal_error

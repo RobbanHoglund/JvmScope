@@ -10,12 +10,13 @@ const item = (id, overrides = {}) => ({ id, outcome: 'success', direction: 'outb
     endTs: 200, peerHost: 'api.example.com', sni: 'api.example.com', ...overrides });
 const ids = entries => entries.map(entry => entry.interaction.id);
 
-test('real captures with reversed or partially missing clocks remain available without a fabricated span or period', () => {
+test('completed captures with reversed or partially missing clocks remain available without a fabricated span or period', () => {
     const line = (message, clock) => `javax.net.ssl|DEBUG|A|worker|2026-10-02 ${clock}|X.java:1|${message}`;
     for (const [clock, quality] of [['09:59:59.000 UTC', 'reversed'], ['10:00:01.000 CST', 'unavailable']]) {
         const text = [line('Produced ClientHello handshake message', '10:00:00.000 UTC'),
             line('Consuming server Finished handshake message', clock),
-            line('Produced client Finished handshake message', '10:00:02.000 UTC')].join('\n');
+            line('Produced client Finished handshake message', '10:00:02.000 UTC'),
+            line('Handshake completed', '10:00:02.000 UTC')].join('\n');
         const [it] = analyzeTlsLog(text).interactions;
         assert.equal(it.outcome, 'success');
         assert.equal(it.timeQuality, quality);

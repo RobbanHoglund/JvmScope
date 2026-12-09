@@ -40,9 +40,9 @@ warning, preserved timeout messages, and neutral certificate-selection hints in
 copied summaries. The real Java 17 timeout/recovery fixture and its provenance are
 in `fixtures/review/`; it supplements the existing runtime matrix.
 
-A socket timeout is a nonterminal observation: without completion or another
-terminal error the outcome remains unknown. Later Finished observations can
-establish success; an explicit fatal alert still establishes failure. A new
+A socket timeout is a nonterminal observation. A compatible Finished exchange
+and subsequent completion evidence can establish local success. An explicit
+fatal alert still establishes failure. A new
 ClientHello after a timeout cannot safely resolve an unfinished same-thread group.
 TLS 1.3 error alerts use their protocol semantics regardless of reported level,
 while close_notify/user_canceled and TLS 1.2 retain their own behavior.
@@ -146,7 +146,15 @@ The target is SunJSSE console format families used across Java 8–27, including
 
 JSSE thread IDs are not connection IDs. Thread migration with SSLEngine, several engines on one event-loop thread, and interleaved legacy bodies cannot reliably reconstruct connections without extra context. Grouping remains thread based; unsupported input gets explicit feedback and recognized ambiguous legacy streams suppress conclusions. Keep endpoint/process captures separate. A gap does not prove a new connection; HelloRetryRequest keeps the second ClientHello in the current interaction.
 
-Success denotes an observed local Finished exchange or explicit completion, not a guarantee of remote acceptance, socket health, or application success. Later fatal alerts remain failures; later transport errors are retained separately. Record headers and client offers do not select a TLS version or cipher. Missing or ambiguous times remain unavailable, and duration is the observed log span, including closure. SNI identifies a requested virtual host; a certificate CN is not a network endpoint. Certificate and CA lists distinguish observed empty lists from missing or truncated information. Logs already loaded in an old browser tab must be reloaded/reparsed to receive the corrections.
+Success denotes corroborated local handshake completion. Peer acceptance,
+socket health and application success use separate evidence. Later fatal
+alerts remain failures, with subsequent transport diagnostics tracked
+separately. Record headers and client offers do not select a TLS version
+or cipher. Missing or ambiguous times remain unavailable, and observed
+span includes closure. SNI identifies the requested virtual host.
+Certificate and CA lists distinguish observed empty lists from missing
+or truncated information. See [TLS negotiation and post-quantum evidence](../../../docs/TLS-NEGOTIATION.md)
+for the completion criteria and source-backed test cases.
 
 Structured JSSE `Alert` bodies with an explicit fatal level now establish failure even if the following exception is absent, including rejection after a local Finished exchange. Warning alerts and payload-like certificate data do not. The parser records clock quality per interaction: missing/ambiguous record clocks or clocks moving backwards make its observed span unavailable and remove it from histogram/period placement, while preserving its outcome and complete evidence. Equal clocks and independently interleaved threads remain supported. These are intentional GA correctness changes, rather than presentation-only refactoring.
 

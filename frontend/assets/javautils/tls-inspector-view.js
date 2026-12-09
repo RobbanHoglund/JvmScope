@@ -2,15 +2,20 @@ import { tlsObservedSequence, tlsDiagnosis, tlsCaptureCoverage } from './tls-seq
 import { certificateAuthoritiesDetailsText, clientCertificateDetailsText, peerHostTooltipBody,
     tlsOutcomeDisplay, tlsDirectionDisplay, tlsMissingFactDisplay, tlsUncertaintyExplanation } from './tls-view-model.js';
 import { renderTlsExplanation } from './tls-explanation-view.js';
+import { renderTlsSecurityOverview, toggleTlsEvidence } from './tls-security-view.js';
+import { tlsSecurityText } from './tls-security-copy.js';
 
 const escape = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 const time = epoch => epoch == null ? 'No clock' : new Date(epoch).toISOString().slice(11, 23);
 const elapsed = ms => ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(2)} s`;
 
-export function createTlsInspector({ root, onDetails, onStep, copy, hasSource = () => false, onSource }) {
+export function createTlsInspector({ root, onDetails, onStep, copy, hasSource = () => false, onSource,
+    readSourceLine = () => null }) {
     let selected = null, sequence = [], activeTab = 'sequence', rawRendered = false;
     let sourceLines = [];
+    let runtime = null;
+    let language = document.documentElement?.lang === 'sv' ? 'sv' : 'en';
     function activateTab(name, focus = false) {
         activeTab = name;
         root.querySelectorAll('[role="tab"]').forEach(tab => {
@@ -31,21 +36,32 @@ export function createTlsInspector({ root, onDetails, onStep, copy, hasSource = 
     function sourceLine(index) {
         return sourceLines[index] ?? '—';
     }
-    function showRaw(index) {
+    function showRaw(index, physicalLine = sourceLine(index)) {
         activateTab('raw');
         root.querySelectorAll('.tls-source-row.is-evidence').forEach(line => line.classList.remove('is-evidence'));
         const line = root.querySelector(`[data-raw-index="${index}"]`);
-        if (!line) return;
+        const preview = root.querySelector('#tlsEvidencePreview');
+        const snippet = (line ? selected.rawLines[index] : readSourceLine(physicalLine))?.trim();
+        const sourceName = selected.negotiation?.scope.sourceName ?? runtime?.scope.sourceName;
+        root.querySelector('#tlsEvidenceLocation').textContent = `Selected evidence · source line ${physicalLine}${sourceName ? ` · ${sourceName}` : ''}`;
+        preview.textContent = snippet ? `${snippet.slice(0, 180)}${snippet.length > 180 ? '…' : ''}` : '';
+        preview.hidden = !snippet;
+        if (!line) { preview.focus({ preventScroll: true }); return; }
         line.classList.add('is-evidence');
-        root.querySelector('#tlsEvidenceLocation').textContent = `Selected evidence · source line ${sourceLine(index)}`;
         line.focus({ preventScroll: true });
         line.scrollIntoView({ block: 'center', inline: 'nearest' });
     }
     root.addEventListener('click', async event => {
         const button = event.target.closest('button');
         if (!button || !selected) return;
+        if (toggleTlsEvidence(button)) return;
         if (button.dataset.tab) activateTab(button.dataset.tab);
         let source = button.dataset.sourceLine ? Number(button.dataset.sourceLine) : null;
+        if (button.dataset.negotiationLine) {
+            const number = Number(button.dataset.negotiationLine);
+            if (hasSource()) source = number;
+            else showRaw(sourceLines.indexOf(number), number);
+        }
         if (button.dataset.event != null) {
             const item = sequence[Number(button.dataset.event)];
             if (hasSource()) source = item.sourceLine;
@@ -71,6 +87,15 @@ export function createTlsInspector({ root, onDetails, onStep, copy, hasSource = 
             }, 900);
         }
     });
+    root.addEventListener('change', event => {
+        if (!event.target.matches('[data-security-language]') || !selected) return;
+        language = event.target.value === 'sv' ? 'sv' : 'en';
+        const previous = root.querySelector('.tls-security');
+        const open = new Set([...previous.querySelectorAll('[data-security-disclosure][open]')].map(item => item.dataset.securityDisclosure));
+        previous.outerHTML = renderTlsSecurityOverview(selected.negotiation, runtime, language);
+        root.querySelectorAll('[data-security-disclosure]').forEach(item => { item.open = open.has(item.dataset.securityDisclosure); });
+        root.querySelector('[data-security-language]').focus({ preventScroll: true });
+    });
     root.addEventListener('keydown', event => {
         const tab = event.target.closest('[role="tab"]');
         if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -80,14 +105,15 @@ export function createTlsInspector({ root, onDetails, onStep, copy, hasSource = 
             (names.indexOf(activeTab) + (event.key === 'ArrowRight' ? 1 : -1) + 3) % 3;
         activateTab(names[index], true);
     });
-    function render(interaction, position, count) {
-        if (selected === interaction && root.childElementCount) {
+    function render(interaction, position, count, captureRuntime = null) {
+        if (selected === interaction && runtime === captureRuntime && root.childElementCount) {
             const previous = root.querySelector('[data-step="-1"]'), next = root.querySelector('[data-step="1"]');
             if (previous) previous.disabled = position <= 0;
             if (next) next.disabled = position >= count - 1;
             return;
         }
         selected = interaction; rawRendered = false; activeTab = 'sequence'; sourceLines = [];
+        runtime = captureRuntime;
         root.dataset.selectedId = interaction?.id || '';
         if (!interaction) {
             root.innerHTML = `<div class="tls-inspector-empty"><span class="tls-empty-symbol" aria-hidden="true">↔</span><h2>Select an interaction</h2><p>Follow the observed handshake, inspect certificates, and jump directly to its raw evidence.</p><p class="muted">Use a row or its # button. Filters only change the list; they never trim an interaction's evidence.</p></div>`;
@@ -124,9 +150,9 @@ export function createTlsInspector({ root, onDetails, onStep, copy, hasSource = 
             <div class="tls-verdict tls-verdict-${it.outcome}" title="${escape(verdictDetail)}" ><strong>${escape(tlsDiagnosis(it))}</strong>${uncertainty ? `<p tabindex="0" aria-label="Why the outcome is uncertain">${escape(uncertainty)}</p>` : ''}</div>
             <p class="tls-grouping-note">${escape(grouping)}</p>
             <div class="tls-inspector-tabs" role="tablist" aria-label="Interaction evidence"><button type="button" role="tab" id="tlsSequenceTab" aria-controls="tlsSequencePanel" aria-selected="true" data-tab="sequence">Sequence <span>${sequence.length}</span></button><button type="button" role="tab" id="tlsCertificatesTab" aria-controls="tlsCertificatesPanel" aria-selected="false" tabindex="-1" data-tab="certificates">Certificates</button><button type="button" role="tab" id="tlsRawTab" aria-controls="tlsRawPanel" aria-selected="false" tabindex="-1" data-tab="raw">Raw log <span>${it.rawLines.length}</span></button></div>
-            <section class="tls-inspector-panel" id="tlsSequencePanel" role="tabpanel" aria-labelledby="tlsSequenceTab" data-panel="sequence"><p class="tls-sequence-note">File order · UTC. Produced / consumed describe JSSE observations; delivery is not verified.</p><p class="tls-coverage">${escape(tlsCaptureCoverage(it))}</p><ol class="tls-event-list">${events || '<li class="tls-no-events">No attributable handshake events captured. Inspect the raw log for context.</li>'}</ol>${explanation ? `<details class="tls-possible-explanation"><summary>Possible explanations and checks</summary><p class="tls-sequence-note">General guidance for this diagnostic. A cause must be confirmed against the observed evidence.</p>${explanation}</details>` : ''}</section>
+            <section class="tls-inspector-panel" id="tlsSequencePanel" role="tabpanel" aria-labelledby="tlsSequenceTab" data-panel="sequence">${renderTlsSecurityOverview(it.negotiation, runtime, language)}<p class="tls-sequence-note">File order · UTC. Produced / consumed describe JSSE observations; delivery is not verified.</p><p class="tls-coverage">${escape(tlsCaptureCoverage(it))}</p><ol class="tls-event-list">${events || '<li class="tls-no-events">No attributable handshake events captured. Inspect the raw log for context.</li>'}</ol>${explanation ? `<details class="tls-possible-explanation"><summary>Possible explanations and checks</summary><p class="tls-sequence-note">General guidance for this diagnostic. A cause must be confirmed against the observed evidence.</p>${explanation}</details>` : ''}</section>
             <section class="tls-inspector-panel" id="tlsCertificatesPanel" role="tabpanel" aria-labelledby="tlsCertificatesTab" data-panel="certificates" hidden><h3>Captured certificate information</h3><dl class="tls-certificate-facts"><dt>Peer host</dt><dd>${escape(it.peerHost || missingFact)}<small>${escape(peerHostTooltipBody(it))}</small></dd><dt>Requested name / SNI</dt><dd>${escape(it.sni || missingFact)}</dd><dt>Negotiated cipher</dt><dd>${escape(it.cipherSuite || missingFact)}</dd><dt>Certificate authorities requested by server</dt><dd><pre>${escape(certificateAuthoritiesDetailsText(it))}</pre></dd><dt>Client certificate</dt><dd><pre>${escape(clientCertificateDetailsText(it))}</pre></dd></dl><p class="tls-sequence-note">This summary does not establish certificate validity or peer trust. Full captured certificate records are available in Raw log.</p></section>
-            <section class="tls-inspector-panel tls-raw-panel" id="tlsRawPanel" role="tabpanel" aria-labelledby="tlsRawTab" data-panel="raw" hidden><div class="tls-raw-toolbar"><span id="tlsEvidenceLocation">Complete interaction · original source line numbers</span><button class="btn btn-sm" type="button" data-action="copy">Copy raw</button></div><div class="tls-inspector-raw"></div></section>`;
+            <section class="tls-inspector-panel tls-raw-panel" id="tlsRawPanel" role="tabpanel" aria-labelledby="tlsRawTab" data-panel="raw" hidden><div class="tls-raw-toolbar"><div><span id="tlsEvidenceLocation">Complete interaction · original source line numbers</span><span id="tlsEvidencePreview" class="tls-security-preview" aria-label="${escape(tlsSecurityText(language, 'evidenceSnippet'))}" tabindex="-1" hidden></span></div><button class="btn btn-sm" type="button" data-action="copy">Copy raw</button></div><div class="tls-inspector-raw"></div></section>`;
         root.querySelectorAll('.tls-inspector-panel').forEach(panel => { panel.scrollTop = 0; });
         if (hasSource()) {
             const status = document.createElement('output');
@@ -148,5 +174,5 @@ export function createTlsInspector({ root, onDetails, onStep, copy, hasSource = 
         button.closest('.tls-event').setAttribute('aria-current','true');
         button.focus({preventScroll:true});button.scrollIntoView({block:'center',inline:'nearest'});
     }
-    return { render, revealEvent };
+    return { render, revealEvent, securityLanguage: () => language };
 }

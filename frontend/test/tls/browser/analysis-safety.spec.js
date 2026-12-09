@@ -100,6 +100,7 @@ const client = record('Produced ClientHello handshake message');
 const server = record('Consuming ServerHello handshake message');
 const produced = record('Produced client Finished handshake message');
 const consumed = record('Consuming server Finished handshake message');
+const completed = record('Handshake completed');
 const upload = (page,text,name='safety.log') => page.locator('#fileInput').setInputFiles({name,mimeType:'text/plain',buffer:Buffer.from(text)});
 
 test('TLS contradictory grouping remains unknown in the worker, filters and inspector with source evidence retained', async ({page}) => {
@@ -131,7 +132,7 @@ test('TLS an unfinished boundary stays unknown even when a ServerHello record is
     await page.getByRole('button',{name:'Select interaction 2',exact:true}).click();
     await page.locator('#tlsRawTab').click();
     await expect(page.locator('#tlsRawPanel')).toContainText('Consuming server Finished');
-    await upload(page,[client,record('Consuming HelloRetryRequest handshake message'),client,server,produced,consumed].join('\n'));
+    await upload(page,[client,record('Consuming HelloRetryRequest handshake message'),client,server,produced,consumed,completed].join('\n'));
     await expect(page.locator('#rowCount')).toHaveText('1 / 1 interactions');
     await expect(page.locator('#errorState')).not.toBeVisible();
     await page.locator('#onlySuccessToggle').check();
@@ -166,6 +167,10 @@ test('TLS conflicting endpoint roles stay unknown in the worker, statistics, fil
     }
     await upload(page, [produced, consumed].join('\n'), 'compatible-partial.log');
     await expect(page.locator('#fileName')).toHaveText('compatible-partial.log');
+    await expect(page.locator('#statsSummary .metric-success .value')).toHaveText('0');
+    await expect(page.locator('#statsSummary')).toContainText('Unknown 1');
+    await upload(page, [produced, consumed, completed].join('\n'), 'compatible-completed.log');
+    await expect(page.locator('#fileName')).toHaveText('compatible-completed.log');
     await expect(page.locator('#statsSummary .metric-success .value')).toHaveText('1');
     await page.locator('#onlySuccessToggle').check();
     await expect(page.locator('#tlsTableBody tr')).toHaveCount(1);
@@ -270,7 +275,8 @@ test('TLS legacy unfinished boundary stays unknown in the worker, success filter
     await page.locator('#tlsRawTab').click();
     await expect(page.locator('#tlsRawPanel')).toContainText('*** Finished');
     await expect(page.locator('#tlsRawPanel')).toContainText('worker, READ: TLSv1.2 Handshake');
-    await upload(page,[...hello,...end,...hello,...end].join('\n'),'legacy-sequential.log');
+    const application = 'worker, READ: TLSv1.2 Application Data, length = 22';
+    await upload(page,[...hello,...end,application,...hello,...end,application].join('\n'),'legacy-sequential.log');
     await expect(page.locator('#rowCount')).toHaveText('2 / 2 interactions');
     await expect(page.locator('#errorState')).not.toBeVisible();
     await page.locator('#onlySuccessToggle').check();
