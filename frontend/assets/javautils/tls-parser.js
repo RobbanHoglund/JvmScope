@@ -10,7 +10,7 @@ import {
     readTlsAlert,
     isTlsCorrelationAmbiguous,
 } from './tls-core.js';
-import { readTlsRecords } from './tls-log-records.js';
+import { readTlsRecords, tlsRecordBodyEnd, TLS_DIAGNOSTIC } from './tls-log-records.js';
 import { readTlsHandshakeRecord, tlsRecordEvidence } from './tls-negotiation-records.js';
 import { TlsNegotiation } from './tls-negotiation.js';
 import { readTlsRuntime } from './tls-runtime.js';
@@ -174,12 +174,11 @@ class Interaction {
     // See RFC 8446 section 2 and RFC 5246 section 7.3. This is a conservative
     // thread-based heuristic, not a wire connection identifier.
     freshHandshakeEvidence() {
-        if (isTlsCorrelationAmbiguous(this)) return null;
+        if (isTlsCorrelationAmbiguous(this) || this.#negotiation.protocol().selected.status === 'inconsistent') return null;
         const headerLine = record => record.sourceStart + record.prefixLength - 1;
         const bodyField = (record, pattern) => {
-            for (let offset = record.prefixLength; offset < record.rawEnd - record.rawStart; offset++) {
+            for (let offset = record.prefixLength; offset < record.bodyEnd - record.rawStart; offset++) {
                 const line = this.rawLines[record.rawStart + offset];
-                if (/^\)\s*$/.test(line)) break;
                 const match = line.match(pattern);
                 if (match) return { value: match[1], line: record.sourceStart + offset };
             }
@@ -261,8 +260,8 @@ class Interaction {
                 encryptedExtensions = headerLine(record);
             }
             const finished = message.match(/^(Produced|Consuming) (?:(client|server) )?Finished handshake message\b/i);
-            const alert = readTlsAlert(message, this.rawLines.slice(record.rawStart, record.rawEnd),
-                { tlsVersion: version?.value === 'tlsv1.3' ? 'TLSv1.3' : null });
+            const alert = readTlsAlert(message, this.rawLines, { rawStart: record.rawStart, bodyEnd: record.bodyEnd,
+                tlsVersion: version?.value === 'tlsv1.3' ? 'TLSv1.3' : null });
             if (finished || /^Handshake (?:completed|finished)\b/i.test(message)
                 || classifyTlsFailureEvidence(message)?.promotesHandshakeFailure || alert?.isFailure) {
                 return evidenceAt(record, finished);
@@ -405,7 +404,7 @@ class Interaction {
         const text = pl?.msg || line;
         if (pl) {
             this._legacyRecord = pl.format === 'legacy';
-            this._failureDetails = /Fatal\s*\(|exception|fatal alert|handshake failed/i.test(text);
+            this._failureDetails = TLS_DIAGNOSTIC.test(text);
             this._captureProducedClientCertificate = false;
             this._captureCertificateRequest = false;
             this._captureCertificateAuthorities = false;
@@ -443,7 +442,7 @@ class Interaction {
         if (msg.includes('No X.509 cert selected')) this.sawCertificateSelectionHint = true;
     }
 
-    observe(record, event) {
+    observe(record, event, bodyEnd) {
         const { pl, rawLines } = record;
         const { kind, action, role } = event || {};
         const senderRole = kind === 'clienthello' ? 'client'
@@ -481,7 +480,7 @@ class Interaction {
             this.consumedFinished ||= action === 'consuming';
         }
 
-        this.#negotiation.observe(record, event, this);
+        this.#negotiation.observe(record, event, this, bodyEnd);
         if (kind === 'serverhello' || /^Negotiated (?:protocol|TLS) version\b/i.test(pl.msg)) {
             this.tlsVersion = this.#negotiation.protocol().selected.value;
         }
@@ -489,13 +488,10 @@ class Interaction {
         const captureDiagnostic = (text, offset, message = 'JSSE diagnostic', direction) =>
             captureFailureReason(this, text, tlsRecordEvidence(record, message, direction, offset), this.#negotiation.closing);
         captureDiagnostic(pl.msg, record.prefixLength - 1);
-        if (this._failureDetails && (pl.format !== 'compact' || /\(\s*$/.test(pl.msg))) {
-            for (let offset = record.prefixLength; offset < rawLines.length; offset++) {
-                if (/^\s*\)\s*$/.test(rawLines[offset])) break;
-                captureDiagnostic(rawLines[offset], offset);
-            }
+        if (this._failureDetails) {
+            for (let offset = record.prefixLength; offset < bodyEnd; offset++) captureDiagnostic(rawLines[offset], offset);
         }
-        const alert = readTlsAlert(pl.msg, rawLines, { tlsVersion: this.tlsVersion });
+        const alert = readTlsAlert(pl.msg, rawLines, { tlsVersion: this.tlsVersion, bodyEnd });
         if (alert?.reason) captureDiagnostic(alert.reason, record.prefixLength - 1, 'Alert',
             ['Consumed', 'Received'].includes(alert.action) ? 'peer-to-local' : 'local-to-peer');
     }
@@ -639,28 +635,25 @@ export function splitIntoInteractionsFromLines(lines, { sourceId = 'source:0', s
         }
         if (isolatedPredecessor) orphanBefore.set(current, isolatedPredecessor);
         if (boundaryWarning) current.markCorrelationAmbiguous(boundaryWarning, pl.format === 'legacy' ? 'ambiguous-legacy' : 'ambiguous-thread');
+        const rawStart = current.rawLines.length;
+        const bodyEnd = tlsRecordBodyEnd(record.rawLines, { format: pl.format, message: pl.msg, prefixLength: record.prefixLength });
         current.observedRecords.push({
             message: pl.msg, epochMillis: pl.epochMillis, tsRaw: pl.tsRaw,
-            format: pl.format, prefixLength: record.prefixLength,
-            rawStart: current.rawLines.length,
-            rawEnd: current.rawLines.length + record.rawLines.length,
+            format: pl.format, prefixLength: record.prefixLength, rawStart,
+            rawEnd: rawStart + record.rawLines.length, bodyEnd: rawStart + bodyEnd,
             sourceStart: record.sourceStart,
             handshakeKind: event?.kind,
             action: event?.action,
             ...(event?.selectedVersions?.length ? { selectedVersions: event.selectedVersions } : {}),
         });
         current.addRawLine(record.rawLines[0], pl);
-        let details = pl.format !== 'compact' || /\(\s*$/.test(pl.msg);
         for (let i = 1; i < record.rawLines.length; i++) {
             // Expanded headers are metadata; the actual message is already processed.
-            const metadata = i < record.prefixLength;
-            current.addRawLine(record.rawLines[i], null, details && !metadata);
-            if (pl.format === 'compact' && /^\)\s*$/.test(record.rawLines[i])) details = false;
-            if (pl.format === 'expanded' && /^\}\s*$/.test(record.rawLines[i])) details = false;
+            current.addRawLine(record.rawLines[i], null, i >= record.prefixLength && i < bodyEnd);
         }
         if (PRODUCED_CLIENT_CERTIFICATE.test(pl.msg)
-            && /"certificate_list"\s*:\s*\[\s*\]/.test(record.rawLines.join('\n'))) current.clientCertificateEmpty = true;
-        current.observe(record, event);
+            && /"certificate_list"\s*:\s*\[\s*\]/.test(record.rawLines.slice(0, bodyEnd).join('\n'))) current.clientCertificateEmpty = true;
+        current.observe(record, event, bodyEnd);
     }
     for (const key of currentByThread.keys()) finish(key);
     result.forEach((interaction, index) => {

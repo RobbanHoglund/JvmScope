@@ -1,5 +1,6 @@
-import { isTlsCorrelationAmbiguous, readTlsAlert } from './tls-core.js';
-import { normalizeTlsVersion, readTlsHandshakeRecord, tlsRecordEvidence } from './tls-negotiation-records.js';
+import { isTlsCorrelationAmbiguous } from './tls-core.js';
+import { TLS_DIAGNOSTIC } from './tls-log-records.js';
+import { normalizeTlsVersion, tlsRecordEvidence } from './tls-negotiation-records.js';
 
 // Exact names/aliases only. In particular, obsolete Kyber draft groups
 // (RFC 10024 §7.4) are not aliases for the standardized ML-KEM groups.
@@ -75,12 +76,17 @@ function project(observation, read = value => value) {
     return agreeTlsObservations([observation], read);
 }
 
+function pskIndex(value) {
+    if (!/^(?:[0-9]+|0x[0-9a-f]+)$/i.test(value)) return null;
+    const index = Number(value);
+    return index <= 65535 ? index : null;
+}
+
 const opposite = role => ({ client: 'server', server: 'client' })[role] || null;
 const PRE13 = /^(?:SSLv3|TLSv1(?:\.[012])?)$/;
 const KEY_LIMIT = /^KeyLimit (read|write) side:\s*algorithm\s*=\s*\S+:KEYUPDATE\s*$/i;
 const HANDSHAKE_COMPLETED = /^(?:Handshake (?:completed|finished)(?: successfully)?[.!]?|HandshakeCompletedEvent (?:fired|received)|(?:SSLEngine )?HandshakeStatus\s*[:=]\s*FINISHED)\s*$/i;
 const CLOSING = /^(?:duplex close of SSLSocket|close (?:the SSL connection|(?:inbound|outbound) of SSLSocket|the underlying socket)|(?:SSLSocket )?duplex close failed|input stream close depletion failed|(?:READ|WRITE):.*\balert\(close_notify\))/i;
-const DIAGNOSTIC = /Fatal\s*\(|exception|fatal alert|handshake failed|close.*failed|(?:SEND|RECV).*ALERT:/i;
 const HOSTNAME_REJECTED = /No subject alternative (?:DNS name|names? matching IP address)|No name matching|Hostname\s+\S+\s+not verified|No subject alternative names present/i;
 const TRUST_REJECTED = /PKIX path (?:building|validation) failed|unable to find valid certification path|(?:trustAnchors|trust anchors).*(?:non-empty|empty)|No trusted certificate found|Certificate(?:Expired|NotYetValid|Revoked)Exception|Algorithm constraints check failed/i;
 
@@ -113,12 +119,11 @@ function certificateFacts(event) {
         { certificates, coverage: event.complete ? 'complete-message' : 'partial-message' }, [event.evidence]);
 }
 
-function collectValidation(record) {
+function collectValidation(record, bodyEnd) {
     const { pl, rawLines } = record;
     const diagnostics = [{ text: pl.msg, offset: record.prefixLength - 1 }];
-    if (DIAGNOSTIC.test(pl.msg)) {
-        for (let offset = record.prefixLength; offset < rawLines.length; offset++) {
-            if (/^\s*\)\s*$/.test(rawLines[offset])) break;
+    if (TLS_DIAGNOSTIC.test(pl.msg)) {
+        for (let offset = record.prefixLength; offset < bodyEnd; offset++) {
             diagnostics.push({ text: rawLines[offset], offset });
         }
     }
@@ -164,7 +169,7 @@ export class TlsNegotiation {
     closing = false;
     legacy = false;
 
-    observe(record, event, interaction) {
+    observe(record, event, interaction, bodyEnd) {
         const { msg, src, format } = record.pl;
         const kind = event?.kind;
         const localRole = interaction.localEndpointRole;
@@ -208,7 +213,7 @@ export class TlsNegotiation {
             this.trust.push({ value: 'anchor-observed', evidence });
             this.trustAnchor = { peer: opposite(localRole), evidence };
         }
-        const { trust, hostname } = collectValidation(record);
+        const { trust, hostname } = collectValidation(record, bodyEnd);
         this.trust.push(...trust);
         this.hostname.push(...hostname);
 
@@ -253,13 +258,16 @@ export class TlsNegotiation {
         const server = this.serverHello;
         const legacy = agreeTlsObservations(server?.legacyVersions, normalizeTlsVersion);
         const selected = server?.selectedVersions || [];
-        // A complete, pre-1.3 ServerHello carries the actual version in this
-        // field. TLS 1.3 suite/share evidence makes the exact same field legacy.
-        const tls13Form = selected.length || server?.hasKeyShare || server?.selectedPsk?.length
-            || server?.cipherSuites?.some(item => TLS13_CIPHERS[cipher(item.value)?.name])
-            || this.explicitVersions.some(item => normalizeTlsVersion(item.value) === 'TLSv1.3');
+        const cipherNames = (server?.cipherSuites || []).map(item => cipher(item.value)?.name);
+        const tls13Form = selected.length || server?.hasKeyShare || server?.selectedPsk?.some(item => pskIndex(item.value) != null)
+            || cipherNames.some(name => TLS13_CIPHERS[name]);
+        const explicitTls13 = this.explicitVersions.some(item => normalizeTlsVersion(item.value) === 'TLSv1.3');
+        // A complete ServerHello with a legacy suite is independent version
+        // evidence, even when a later diagnostic claims TLS 1.3.
+        const legacySelection = server?.complete && !tls13Form
+            && (cipherNames.some(name => name?.includes('_WITH_')) || !explicitTls13);
         const selectedVersion = agreeTlsObservations([...selected, ...this.explicitVersions,
-            ...(!tls13Form && server?.complete ? (server.legacyVersions || []).filter(item => PRE13.test(normalizeTlsVersion(item.value))) : [])],
+            ...(legacySelection ? server.legacyVersions.filter(item => PRE13.test(normalizeTlsVersion(item.value))) : [])],
         normalizeTlsVersion);
         return { selected: selectedVersion, legacy,
             legacyCompatibility: selectedVersion.value === 'TLSv1.3' && legacy.value === 'TLSv1.2' };
@@ -329,7 +337,7 @@ export class TlsNegotiation {
         const selectedPsk = this.serverHello?.complete && !this.serverHello.hasPsk && protocol.selected.value === 'TLSv1.3'
             ? tlsFact('not-applicable', null, [this.serverHello.evidence])
             : this.serverHello?.hasPsk && !this.serverHello.selectedPsk.length
-                ? tlsFact('unknown', null, [this.serverHello.evidence]) : agreeTlsObservations(this.serverHello?.selectedPsk, Number);
+                ? tlsFact('unknown', null, [this.serverHello.evidence]) : agreeTlsObservations(this.serverHello?.selectedPsk, pskIndex);
         const pskOnly = protocol.selected.value === 'TLSv1.3' && selectedPsk.status === 'observed'
             && this.serverHello.complete && !this.serverHello.hasKeyShare;
         const pskOrigin = selectedPsk.status === 'observed' && this.resumed && !this.resumptionRejected

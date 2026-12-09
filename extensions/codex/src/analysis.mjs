@@ -86,10 +86,10 @@ export function analyzeTls(captures, { offset = 0, limit = 10 } = {}) {
         const boundaryLines = i.orphanBoundaryEvidence?.sourceLines || [];
         const evidence = records.filter(r => /fatal|exception|failed|failure|negotiated protocol/i.test(r.message)
             || TLS_KEY_EXCHANGE_MESSAGE.test(r.message)
-            || boundaryLines.some(line => line >= r.sourceStart && line < r.sourceStart + r.rawEnd - r.rawStart)
+            || boundaryLines.some(line => line >= r.sourceStart && line < r.sourceStart + r.bodyEnd - r.rawStart)
             // These are raw observations, not connection-attributed stages.
             || (isTlsCorrelationAmbiguous(i) && /^(?:Produced|Consuming) (?:client |server )?Finished handshake message\b/i.test(r.message))).map(r => ({
-            startLine: r.sourceStart + r.prefixLength - 1, endLine: r.sourceStart + r.rawEnd - r.rawStart - 1, message: r.message,
+            startLine: r.sourceStart + r.prefixLength - 1, endLine: r.sourceStart + r.bodyEnd - r.rawStart - 1, message: r.message,
         }));
         if (i.failureEvidence.some(e => e.key === 'fatal_missing_server_certificate')) {
             const headers = new Set(evidence.map(e => e.startLine));

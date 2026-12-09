@@ -1,6 +1,22 @@
 // SunJSSE console output is not JSON and is not a stable public API.
 const COMPACT = /^\s*javax\.net\.ssl\|(?<level>[^|]+)\|(?<tid>[^|]*)\|(?<thread>.*?)\|(?<ts>\d{4}-\d{2}-\d{2} [^|]+)\|(?<src>[^|]*)\|(?<msg>.*)$/i;
 const LEGACY_RECORD = /^(?<thread>.+?),\s*(?<action>READ|WRITE):\s*(?:TLSv?\d(?:\.\d)?|SSLv\d)/;
+export const TLS_DIAGNOSTIC = /Fatal\s*\(|exception|fatal alert|handshake failed|close.*failed|(?:SEND|RECV).*ALERT:/i;
+
+// Keep raw lines outside a message envelope for inspection, but do not
+// attribute them to the message. An open, truncated body ends at the record boundary.
+export function tlsRecordBodyEnd(lines, { format, message, prefixLength, rawStart = 0, rawEnd = lines.length }) {
+    const bodyStart = rawStart + prefixLength;
+    if (format === 'compact' && !/\(\s*$/.test(message)) return bodyStart;
+    const expanded = format === 'expanded';
+    const terminator = expanded ? '}' : ')';
+    const rootIndent = expanded ? lines[rawStart].indexOf('{') : null;
+    for (let index = bodyStart; index < rawEnd; index++) {
+        const line = lines[index];
+        if (line.trim() === terminator && (!expanded || line.indexOf(terminator) <= rootIndent)) return index;
+    }
+    return rawEnd;
+}
 
 export function parseTsUtcMillis(raw) {
     const match = String(raw).match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})\.(\d{3}) (.+)$/);

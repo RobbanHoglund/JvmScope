@@ -124,11 +124,10 @@ const FAILURE_REASON_RULES = Object.freeze([
 
 // Read only the structured payload of an actual JSSE alert record. A fatal
 // alert is evidence even when the capture ends before the following exception.
-export function readTlsAlert(message, rawLines, { tlsVersion = null } = {}) {
+export function readTlsAlert(message, rawLines, { tlsVersion = null, rawStart = 0, bodyEnd = rawLines.length } = {}) {
     const verb = String(message).match(/^(Received|Consuming|Produced|Sent)\s+alert message\b/i)?.[1]?.toLowerCase();
     if (!verb) return null;
-    const end = rawLines.findIndex((line, index) => index > 0 && /^\)\s*$/.test(line));
-    const payload = rawLines.slice(0, end < 0 ? rawLines.length : end).join('\n').match(/"Alert"\s*:\s*\{([^}]*)/)?.[1];
+    const payload = rawLines.slice(rawStart, bodyEnd).join('\n').match(/"Alert"\s*:\s*\{([^}]*)/)?.[1];
     if (payload == null) return null;
     const level = payload.match(/"level"\s*:\s*"(warning|fatal)"/i)?.[1]?.toLowerCase();
     const description = payload.match(/"description"\s*:\s*"([a-z0-9_]+)"/i)?.[1]?.toLowerCase() || null;

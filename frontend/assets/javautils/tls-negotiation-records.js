@@ -195,6 +195,7 @@ export function readTlsHandshakeRecord(record) {
         const retry = kind === 'helloretryrequest' || random === RETRY_RANDOM;
         if (retry) return { ...result, kind: 'helloretryrequest', evidence: { ...result.evidence, message: 'HelloRetryRequest' },
             retryGroups: [...all(shareExt, 'selected group'), ...all(shareExt, 'selected_group'), ...all(shareExt, 'selected named group')] };
+        const pskExtensions = fields(extensions, 'pre_shared_key');
         return { ...result,
             selectedVersions: fields(extensions, 'supported_versions').flatMap(node => [...fields(node, 'selected version'), ...fields(node, 'selected_version')].flatMap(value => {
                 const versions = list(value, VERSION);
@@ -203,9 +204,9 @@ export function readTlsHandshakeRecord(record) {
             legacyVersions: all(body, 'server version'), cipherSuites: all(body, 'cipher suite'),
             selectedGroups: fields(extensions, 'key_share').flatMap(node => fields(node, 'server_share').flatMap(share => all(share, 'named group'))),
             hasKeyShare: fields(extensions, 'key_share').length > 0,
-            hasPsk: fields(extensions, 'pre_shared_key').length > 0,
-            selectedPsk: fields(extensions, 'pre_shared_key').flatMap(node => [...all(node, 'selected_identity'), ...all(node, 'selected identity')])
-                .filter(item => /^(?:[0-9]+|0x[0-9a-f]+)$/i.test(item.value) && Number(item.value) <= 65535),
+            hasPsk: pskExtensions.length > 0,
+            selectedPsk: pskExtensions.flatMap(extension => [extension, ...fields(extension, 'presharedkey')])
+                .flatMap(node => [...all(node, 'selected_identity'), ...all(node, 'selected identity')]),
             sessionId: scalar(field(body, 'session id')) };
     }
     if (kind === 'encryptedextensions') {

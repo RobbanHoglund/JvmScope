@@ -78,6 +78,16 @@ test('structured alert events match the parser outcome, origin and exact evidenc
     }
 });
 
+test('an alert payload outside the log envelope cannot establish a terminal result', () => {
+    const diagnostic = ['"Alert": {', '"level": "fatal",', '"description": "certificate_unknown"', '}'];
+    for (const header of [[line('Received alert message')], [line('Received alert message ('), ')']]) {
+        const [i] = parse(hello(), ...header, ...diagnostic);
+        assert.equal(i.outcome, 'unknown');
+        assert.equal(tlsObservedSequence(i).at(-1).title, 'Alert (description not captured)');
+        assert.ok(i.rawLines.includes(diagnostic[2]));
+    }
+});
+
 test('sequences retain retries, duplicate messages and file order when clocks move backwards', () => {
     const [it] = parse(hello(), line('Consuming HelloRetryRequest handshake message'), hello(),
         line('Consuming server Finished handshake message', 'A', '11:59:59.000'), line('Consuming server Finished handshake message'));
@@ -91,7 +101,7 @@ test('sequences retain retries, duplicate messages and file order when clocks mo
 
 test('interleaved thread records and body diagnostics retain physical source positions', () => {
     const text = ['application preamble', hello(), line('Produced ClientHello handshake message', 'B'),
-        line('Fatal (CERTIFICATE_UNKNOWN): validation failed'), 'javax.net.ssl.SSLHandshakeException: PKIX path building failed',
+        line('Fatal (CERTIFICATE_UNKNOWN): validation failed ('), 'javax.net.ssl.SSLHandshakeException: PKIX path building failed', ')',
         line('Received fatal alert: protocol_version', 'B')].join('\n');
     const it = analyzeTlsLog(text).interactions.find(item => item.tids.has('A'));
     const events = tlsObservedSequence(it);

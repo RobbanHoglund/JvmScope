@@ -483,6 +483,23 @@ test('MCP TLS returns the shared negotiation assessment and the real selected gr
     assert.match(raw.lines[0].text, /"named group": X25519MLKEM768/);
 });
 
+test('MCP preserves unscoped certificate errors in the capture without including them in diagnostic evidence', async () => {
+    const filename = path.join(temporary, 'tls-unscoped-certificate-error.txt');
+    const prefix = 'javax.net.ssl|DEBUG|1|client|2026-11-01 12:00:00.000 UTC|SSLSocketImpl.java:1|';
+    const outside = 'java.security.cert.CertPathValidatorException: PKIX path validation failed';
+    await writeFile(filename, [prefix + 'Produced ClientHello handshake message', prefix + 'Handshake completed',
+        prefix + 'SSLSocket duplex close failed: java.net.SocketException: Socket is closed', outside].join('\n'));
+    const result = await call('analyze_tls_log', { path: filename });
+    const [interaction] = result.interactions.items;
+    assert.equal(interaction.outcome, 'success');
+    assert.equal(interaction.negotiation.validation.trust.status, 'missing');
+    assert.equal(interaction.endLine, 4);
+    const [diagnostic] = interaction.evidence.items;
+    assert.deepEqual([diagnostic.startLine, diagnostic.endLine], [3, 3]);
+    const raw = await call('read_capture_lines', { path: filename, sha256: result.sources[0].sha256, startLine: 4, endLine: 4 });
+    assert.equal(raw.lines[0].text, outside);
+});
+
 test('GC statistics and findings match the existing engine for every bundled collector', async () => {
     const { samples } = await call('list_samples', { analyzer: 'gc' });
     for (const s of samples) {
