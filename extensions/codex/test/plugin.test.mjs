@@ -467,6 +467,39 @@ test('TLS 1.2 key exchange and nested JSSE diagnostics cite the exact physical s
     assert.deepEqual([explicit.startLine, explicit.endLine], [4, 4]);
 });
 
+test('MCP TLS returns the shared negotiation assessment and the real selected group line', async () => {
+    const name = 'jdk27-tlsv1.3-success-client.txt';
+    const filename = path.join(repo, 'frontend/test/tls/fixtures/runtime', name);
+    const direct = analyzeTlsLog(await readFile(filename, 'utf8'), { sourceName: name });
+    const result = await call('analyze_tls_log', { path: filename });
+    const negotiation = result.interactions.items[0].negotiation;
+    assert.deepEqual(negotiation, direct.interactions[0].negotiation);
+    assert.deepEqual(result.runtime, direct.runtime);
+    assert.equal(negotiation.keyExchange.value, 'hybrid');
+    assert.equal(negotiation.authentication.server.signature.value.classification, 'classical');
+    assert.equal(negotiation.handshake.status, 'completed');
+    const { startLine, endLine } = negotiation.selectedGroup.evidence[0];
+    const raw = await call('read_capture_lines', { path: filename, sha256: result.sources[0].sha256, startLine, endLine });
+    assert.match(raw.lines[0].text, /"named group": X25519MLKEM768/);
+});
+
+test('MCP preserves unscoped certificate errors in the capture without including them in diagnostic evidence', async () => {
+    const filename = path.join(temporary, 'tls-unscoped-certificate-error.txt');
+    const prefix = 'javax.net.ssl|DEBUG|1|client|2026-11-01 12:00:00.000 UTC|SSLSocketImpl.java:1|';
+    const outside = 'java.security.cert.CertPathValidatorException: PKIX path validation failed';
+    await writeFile(filename, [prefix + 'Produced ClientHello handshake message', prefix + 'Handshake completed',
+        prefix + 'SSLSocket duplex close failed: java.net.SocketException: Socket is closed', outside].join('\n'));
+    const result = await call('analyze_tls_log', { path: filename });
+    const [interaction] = result.interactions.items;
+    assert.equal(interaction.outcome, 'success');
+    assert.equal(interaction.negotiation.validation.trust.status, 'missing');
+    assert.equal(interaction.endLine, 4);
+    const [diagnostic] = interaction.evidence.items;
+    assert.deepEqual([diagnostic.startLine, diagnostic.endLine], [3, 3]);
+    const raw = await call('read_capture_lines', { path: filename, sha256: result.sources[0].sha256, startLine: 4, endLine: 4 });
+    assert.equal(raw.lines[0].text, outside);
+});
+
 test('GC statistics and findings match the existing engine for every bundled collector', async () => {
     const { samples } = await call('list_samples', { analyzer: 'gc' });
     for (const s of samples) {

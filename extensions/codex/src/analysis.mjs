@@ -78,7 +78,7 @@ export function analyzeThreads(captures, { offset = 0, limit = 10, includeCached
 }
 
 export function analyzeTls(captures, { offset = 0, limit = 10 } = {}) {
-    const result = analyzeTlsLog(captures[0].text);
+    const result = analyzeTlsLog(captures[0].text, { sourceName: captures[0].name });
     if (result.status === 'unsupported') throw new Error(result.warnings.join(' '));
     const interactions = result.interactions.map(i => {
         const records = i.observedRecords || [];
@@ -86,10 +86,10 @@ export function analyzeTls(captures, { offset = 0, limit = 10 } = {}) {
         const boundaryLines = i.orphanBoundaryEvidence?.sourceLines || [];
         const evidence = records.filter(r => /fatal|exception|failed|failure|negotiated protocol/i.test(r.message)
             || TLS_KEY_EXCHANGE_MESSAGE.test(r.message)
-            || boundaryLines.some(line => line >= r.sourceStart && line < r.sourceStart + r.rawEnd - r.rawStart)
+            || boundaryLines.some(line => line >= r.sourceStart && line < r.sourceStart + r.bodyEnd - r.rawStart)
             // These are raw observations, not connection-attributed stages.
             || (isTlsCorrelationAmbiguous(i) && /^(?:Produced|Consuming) (?:client |server )?Finished handshake message\b/i.test(r.message))).map(r => ({
-            startLine: r.sourceStart + r.prefixLength - 1, endLine: r.sourceStart + r.rawEnd - r.rawStart - 1, message: r.message,
+            startLine: r.sourceStart + r.prefixLength - 1, endLine: r.sourceStart + r.bodyEnd - r.rawStart - 1, message: r.message,
         }));
         if (i.failureEvidence.some(e => e.key === 'fatal_missing_server_certificate')) {
             const headers = new Set(evidence.map(e => e.startLine));
@@ -102,6 +102,7 @@ export function analyzeTls(captures, { offset = 0, limit = 10 } = {}) {
         }
         return { id: i.id, outcome: i.outcome, direction: i.direction, tlsVersion: i.tlsVersion,
             cipherSuite: i.cipherSuite, peerHost: i.peerHost, peerHostSource: i.peerHostSource,
+            negotiation: i.negotiation,
             correlationQuality: i.correlationQuality, correlationWarnings: i.correlationWarnings,
             ...(i.orphanBoundaryEvidence ? { orphanBoundaryEvidence: i.orphanBoundaryEvidence } : {}),
             timeQuality: i.timeQuality, durationMs: i.durationMs, failureReason: i.failureReason,
@@ -111,6 +112,7 @@ export function analyzeTls(captures, { offset = 0, limit = 10 } = {}) {
             evidence: page(evidence, 0, 20) };
     });
     return { ...overview(captures), analyzer: 'tls', status: result.status, warnings: result.warnings,
+        runtime: result.runtime,
         outcomes: tally(result.interactions.map(i => i.outcome)), interactions: page(interactions, offset, limit),
         limitations: ['An alert records an outcome, not necessarily the root cause. Preserve endpoint direction and correlation warnings.',
             'Interleaved records inside a source range may belong to other connections. A ClientHello or Finished alone does not establish final success.'] };

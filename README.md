@@ -51,6 +51,8 @@ without supplying a private capture. [Example guide and provenance](docs/EXAMPLE
 
 For files to open directly in either the application or VS Code, see the
 [real TLS logs from eight Java versions](testdata/tls-logs/README.md).
+The [TLS negotiation guide](docs/TLS-NEGOTIATION.md) shows how to verify
+classical and hybrid key exchange, authentication and handshake outcomes.
 
 ## Codex plugin (local preview)
 

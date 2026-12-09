@@ -9,7 +9,7 @@ import { tlsObservedSequence } from '../../assets/javautils/tls-sequence-model.j
 
 const line = message => `javax.net.ssl|DEBUG|A|main|2026-10-14 12:00:00.000 UTC|X.java:1|${message}`;
 const hello = line('Produced ClientHello handshake message');
-const finished = [line('Consuming server Finished handshake message'), line('Produced client Finished handshake message')];
+const finished = [line('Consuming server Finished handshake message'), line('Produced client Finished handshake message'), line('Handshake completed')];
 const timeout = line('java.net.SocketTimeoutException: Read timed out');
 const parse = (...parts) => analyzeTlsLog(parts.flat().join('\n')).interactions;
 const alert = (description, level = 'warning') => [line('Received alert message ('),

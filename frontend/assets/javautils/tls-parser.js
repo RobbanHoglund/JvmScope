@@ -10,17 +10,13 @@ import {
     readTlsAlert,
     isTlsCorrelationAmbiguous,
 } from './tls-core.js';
-import { readTlsRecords } from './tls-log-records.js';
+import { readTlsRecords, tlsRecordBodyEnd, TLS_DIAGNOSTIC } from './tls-log-records.js';
+import { readTlsHandshakeRecord, tlsRecordEvidence } from './tls-negotiation-records.js';
+import { TlsNegotiation } from './tls-negotiation.js';
+import { readTlsRuntime } from './tls-runtime.js';
 
 // Typical JSSE line:
 // javax.net.ssl|ALL|E4|ForkJoinPool.commonPool-worker-1|2026-03-04 08:18:36.531 GMT|null:-1|message...
-const SNI_VALUE = /\bserver_name\b.*?\bvalue\s*=\s*([a-zA-Z0-9.-]+)/i;
-const HOST_NAME_VALUE = /type\s*=\s*host_name\s*\(\d+\)\s*,\s*value\s*=\s*([a-zA-Z0-9.-]+)/i;
-const NEGOTIATED_CIPHER = /\bcipher suite"?\s*[:=]\s*"?((?:TLS|SSL)_[A-Z0-9_]+)/i;
-
-const SNI = /server_name\s*:\s*(\S+)/i;
-const HOST = /\bpeer host\s*:\s*(\S+)/i;
-
 const PRODUCED_CLIENT_CERTIFICATE =
     /^(?:Produced|Consuming)\s+client\s+Certificate(?:\s+handshake)?\s+message\b/i;
 
@@ -36,15 +32,16 @@ const CERT_SUBJECT_VALUE =
 const CERT_MESSAGE_END =
     /^\s*\)\s*$/;
 	
-function captureFailureReason(interaction, text) {
+function captureFailureReason(interaction, text, source, closing) {
     if (!text) return;
     const evidence = classifyTlsFailureEvidence(text, {
         sawHandshakeFinished: interaction.sawHandshakeFinished,
+        closing,
     });
     if (!evidence) return;
 
     interaction.failureEvidence ||= [];
-    interaction.failureEvidence.push(evidence);
+    interaction.failureEvidence.push({ ...evidence, evidence: source });
 
     if (!evidence.promotesHandshakeFailure) return;
 
@@ -58,6 +55,8 @@ function captureFailureReason(interaction, text) {
 }
 
 class Interaction {
+    #negotiation = new TlsNegotiation();
+
     constructor() {
         this.rawLines = [];
         // Source positions are presentation metadata. Keep connection grouping,
@@ -95,9 +94,7 @@ class Interaction {
         this.correlationWarnings = [];
         this._serverHelloCount = 0;
         this._finishedMessages = new Set();
-        this._localEndpointRole = null;
-        this._messageKind = null;
-        this._protocolExplicit = false;
+        this.localEndpointRole = null;
 
         this.outcome = 'unknown';
 
@@ -149,8 +146,15 @@ class Interaction {
             this.initiatedByLocal ||
             this.initiatedByPeer ||
             this.sawHandshakeFinished ||
+            this.producedFinished ||
+            this.consumedFinished ||
+            this.helloRetryPending ||
             this.sawCertRequest ||
+            this.#negotiation.explicitVersions.length ||
+            this.#negotiation.explicitCiphers.length ||
+            this.observedRecords.some(record => ['certificate', 'certificateverify', 'encryptedextensions', 'newsessionticket', 'endofearlydata'].includes(record.handshakeKind)) ||
             this.failureReason || this.failureEvidence.some(evidence => evidence.key === 'socket_timeout') ||
+            this.observedRecords.some(record => /\b(?:READ|WRITE):\s*(?:TLS|SSL)v[0-9.]+\s+application[ _]data,/i.test(record.message)) ||
             (this.observedRecords.some(record => TLS_KEY_EXCHANGE_MESSAGE.test(record.message))
                 && !this.hasIsolatedClientKeyExchange())
         );
@@ -160,6 +164,7 @@ class Interaction {
         // Retention and attribution are distinct. Even an isolated exchange
         // stays in the report, with an unknown outcome.
         return this.hasHandshakeContext()
+            || this.#negotiation.earlyPayload.length > 0
             || this.observedRecords.some(record => TLS_KEY_EXCHANGE_MESSAGE.test(record.message));
     }
 
@@ -169,12 +174,11 @@ class Interaction {
     // See RFC 8446 section 2 and RFC 5246 section 7.3. This is a conservative
     // thread-based heuristic, not a wire connection identifier.
     freshHandshakeEvidence() {
-        if (isTlsCorrelationAmbiguous(this)) return null;
+        if (isTlsCorrelationAmbiguous(this) || this.#negotiation.protocol().selected.status === 'inconsistent') return null;
         const headerLine = record => record.sourceStart + record.prefixLength - 1;
         const bodyField = (record, pattern) => {
-            for (let offset = record.prefixLength; offset < record.rawEnd - record.rawStart; offset++) {
+            for (let offset = record.prefixLength; offset < record.bodyEnd - record.rawStart; offset++) {
                 const line = this.rawLines[record.rawStart + offset];
-                if (/^\)\s*$/.test(line)) break;
                 const match = line.match(pattern);
                 if (match) return { value: match[1], line: record.sourceStart + offset };
             }
@@ -221,9 +225,8 @@ class Interaction {
         };
         for (const record of this.observedRecords) {
             const { message } = record;
-            const client = message.match(/^(Produced|Consuming) ClientHello\b/i);
-            if (client) {
-                clientAction = client[1].toLowerCase();
+            if (record.handshakeKind === 'clienthello' && record.action) {
+                clientAction = record.action;
                 clientHello = headerLine(record);
                 clientId = sessionId(record);
                 serverHello = serverId = version = clientExchange = encryptedExtensions = null;
@@ -231,14 +234,15 @@ class Interaction {
                 continue;
             }
             if (!clientAction) continue;
-            const server = message.match(/^(Produced|Consuming) ServerHello\b/i);
-            if (server) {
-                if (server[1].toLowerCase() === clientAction) return null;
+            if (record.handshakeKind === 'serverhello' && record.action) {
+                if (record.action === clientAction) return null;
                 serverHello = headerLine(record);
                 serverId = sessionId(record);
                 // Only a server-selected version or an explicit negotiation
                 // diagnostic qualifies, not an offered or compatibility version.
-                noteVersion(bodyField(record, /^\s*"selected version"\s*:\s*\[?"?(TLSv1(?:\.[0-3])?)"?\]?\s*,?\s*$/i));
+                for (const observed of record.selectedVersions || []) {
+                    noteVersion({ value: observed.value, line: observed.evidence.startLine });
+                }
             }
             const negotiated = message.match(/^Negotiated (?:protocol version|TLS version):?\s*(TLSv1(?:\.[0-3])?)\b/i);
             if (negotiated) noteVersion({ value: negotiated[1], line: headerLine(record) });
@@ -256,8 +260,8 @@ class Interaction {
                 encryptedExtensions = headerLine(record);
             }
             const finished = message.match(/^(Produced|Consuming) (?:(client|server) )?Finished handshake message\b/i);
-            const alert = readTlsAlert(message, this.rawLines.slice(record.rawStart, record.rawEnd),
-                { tlsVersion: version?.value === 'tlsv1.3' ? 'TLSv1.3' : null });
+            const alert = readTlsAlert(message, this.rawLines, { rawStart: record.rawStart, bodyEnd: record.bodyEnd,
+                tlsVersion: version?.value === 'tlsv1.3' ? 'TLSv1.3' : null });
             if (finished || /^Handshake (?:completed|finished)\b/i.test(message)
                 || classifyTlsFailureEvidence(message)?.promotesHandshakeFailure || alert?.isFailure) {
                 return evidenceAt(record, finished);
@@ -400,26 +404,12 @@ class Interaction {
         const text = pl?.msg || line;
         if (pl) {
             this._legacyRecord = pl.format === 'legacy';
-            this._failureDetails = /Fatal\s*\(|exception|fatal alert|handshake failed/i.test(text);
-            this._messageKind = /\bServerHello\b/.test(text) ? 'server-hello' : /\bClientHello\b/.test(text) ? 'client-hello' : null;
-            this._sniDetails = this._messageKind === 'client-hello' || /(?:extension\s*[: ]\s*server_name|^server_name\b)/i.test(text);
-            this._serverHelloComplete = pl.completeBody || pl.format === 'legacy';
+            this._failureDetails = TLS_DIAGNOSTIC.test(text);
             this._captureProducedClientCertificate = false;
             this._captureCertificateRequest = false;
             this._captureCertificateAuthorities = false;
             if (pl.format === 'legacy' && !isTlsCorrelationAmbiguous(this)) this.correlationQuality = pl.ambiguous ? 'ambiguous-legacy' : 'unscoped-legacy';
         }
-        const negotiatedVersion = pl && text.match(/^Negotiated (?:protocol version|TLS version):?\s*(TLSv1(?:\.[0-3])?)/i);
-        const selectedVersion = this._messageKind === 'server-hello' && text.match(/"selected version"\s*:\s*\[?(TLSv1(?:\.[0-3])?)/);
-        const serverVersion = this._messageKind === 'server-hello' && text.match(/(?:"server version"\s*:\s*"|\*\*\* ServerHello,\s*)(TLSv1(?:\.[0-3])?)/);
-        if (negotiatedVersion || selectedVersion) {
-            this.tlsVersion = (negotiatedVersion || selectedVersion)[1];
-            this._protocolExplicit = true;
-        } else if (serverVersion && !this._protocolExplicit && this._serverHelloComplete) this.tlsVersion = serverVersion[1];
-        const selectedCipher = text.match(NEGOTIATED_CIPHER);
-        if (selectedCipher && (this._messageKind === 'server-hello' || (pl && /^Negotiated cipher suite/i.test(text)))) this.negotiatedCipherSuite = selectedCipher[1];
-        if (pl && /^(?:Produced|Consuming) HelloRetryRequest\b/.test(text)) this.helloRetryPending = true;
-
         this.captureCertificateRequestAuthorities(pl?.msg || line);
 
 		this.captureProducedClientCertificateSubject(pl?.msg || line);
@@ -429,21 +419,6 @@ class Interaction {
             this.warningHighlights.push(line);
         }
 
-        // Interpret exception details only inside a diagnostic record.
-        if (!pl && this._failureDetails) {
-		    captureFailureReason(this, line);
-		}
-
-
-        // SNI extraction from any line (structured details)
-        if (!this.sni && this._sniDetails) {
-            const hn = line.match(HOST_NAME_VALUE);
-            if (hn) this.sni = hn[1];
-        }
-        if (!this.sni && this._sniDetails) {
-            const sn2 = line.match(SNI_VALUE);
-            if (sn2) this.sni = sn2[1];
-        }
 
         if (!pl) return;
 
@@ -464,60 +439,61 @@ class Interaction {
         } else this._missingClock = true;
 
         const msg = pl.msg;
-
-        if (!this._legacyRecord) {
-            const hello = msg.match(/^(Produced|Consuming) (ClientHello|ServerHello|HelloRetryRequest)\b/);
-            const explicit = msg.match(/^(Produced|Consuming) (client|server) (?:Finished|Certificate(?:Verify)?)(?: handshake)? message\b/);
-            const certificateRequest = msg.match(/^(Produced|Consuming) CertificateRequest\b/);
-            const observation = hello || explicit || certificateRequest;
-            if (observation) {
-                const senderRole = hello ? hello[2] === 'ClientHello' ? 'client' : 'server'
-                    : explicit ? explicit[2] : 'server';
-                const localRole = observation[1] === 'Produced' ? senderRole : senderRole === 'client' ? 'server' : 'client';
-                if (this._localEndpointRole && this._localEndpointRole !== localRole) {
-                    this.markCorrelationAmbiguous('Handshake endpoint roles conflict across produced/consumed observations. Records may belong to different connections.');
-                } else this._localEndpointRole = localRole;
-            }
-        }
-
-        if (/^(?:Produced|Consuming) ServerHello\b/.test(msg) && ++this._serverHelloCount > 1) {
-            this.markCorrelationAmbiguous('Multiple ServerHello observations in one thread group. Records may belong to different connections.');
-        }
-        const finished = msg.match(/^(Produced|Consuming) (?:(client|server) )?Finished handshake message/);
-        if (finished && !this._legacyRecord) {
-            const key = `${finished[1]}:${finished[2] || ''}`;
-            if (this._finishedMessages.has(key)) this.markCorrelationAmbiguous('Repeated Finished observations cannot establish a single connection exchange.');
-            this._finishedMessages.add(key);
-        }
-
-        if (msg.includes('Produced ClientHello')) this.initiatedByLocal = true;
-        if (msg.includes('Consuming ClientHello')) this.initiatedByPeer = true;
-
-
-        if (/^(?:Produced|Consuming|Legacy) ClientHello\b/.test(msg)) this.sawClientHello = true;
-        if (/^(?:Produced|Consuming) ServerHello\b/.test(msg)) this.sawServerHello = true;
-        if (msg.toLowerCase().includes('certificaterequest')) this.sawCertRequest = true;
         if (msg.includes('No X.509 cert selected')) this.sawCertificateSelectionHint = true;
+    }
 
-        if (/^Produced (?:client |server )?Finished handshake message/.test(msg)) this.producedFinished = true;
-        if (/^Consuming (?:client |server )?Finished handshake message/.test(msg)) this.consumedFinished = true;
-        if (/^Handshake (?:completed|finished)\b/i.test(msg) || (this.producedFinished && this.consumedFinished)) this.sawHandshakeFinished = true;
-        if (!this.sni && this._sniDetails) {
-            const sn = msg.match(SNI);
-            if (sn) this.sni = sn[1];
-            if (!this.sni) {
-                const sn2b = msg.match(SNI_VALUE);
-                if (sn2b) this.sni = sn2b[1];
+    observe(record, event, bodyEnd) {
+        const { pl, rawLines } = record;
+        const { kind, action, role } = event || {};
+        const senderRole = kind === 'clienthello' ? 'client'
+            : ['serverhello', 'helloretryrequest', 'encryptedextensions', 'serverkeyexchange', 'certificaterequest'].includes(kind) ? 'server' : role;
+        if (senderRole && action) {
+            const localRole = action === 'produced' ? senderRole : senderRole === 'client' ? 'server' : 'client';
+            if (this.localEndpointRole && this.localEndpointRole !== localRole) {
+                this.markCorrelationAmbiguous('Handshake endpoint roles conflict across produced/consumed observations. Records may belong to different connections.');
+            } else this.localEndpointRole = localRole;
+        }
+        if (kind === 'clienthello') {
+            const first = this.#negotiation.clientHellos[0];
+            if (first?.sessionId && event.sessionId && first.sessionId.value.toLowerCase() !== event.sessionId.value.toLowerCase()) {
+                this.markCorrelationAmbiguous('The ClientHello after HelloRetryRequest changed the legacy session ID.');
             }
+            this.sawClientHello = true;
+            this.initiatedByLocal ||= action === 'produced';
+            this.initiatedByPeer ||= action === 'consuming';
+        }
+        if (kind === 'serverhello') {
+            this.sawServerHello = true;
+            if (++this._serverHelloCount > 1) this.markCorrelationAmbiguous('Multiple ServerHello observations in one thread group. Records may belong to different connections.');
+        }
+        if (kind === 'helloretryrequest') {
+            if (this.#negotiation.retry) this.markCorrelationAmbiguous('Several HelloRetryRequests occur in one handshake group.');
+            this.helloRetryPending = true;
+        }
+        if (kind === 'certificaterequest') this.sawCertRequest = true;
+        if (kind === 'finished') {
+            if (!this._legacyRecord) {
+                if (this._finishedMessages.has(action)) this.markCorrelationAmbiguous('Repeated Finished observations cannot establish a single connection exchange.');
+                this._finishedMessages.add(action);
+            }
+            this.producedFinished ||= action === 'produced';
+            this.consumedFinished ||= action === 'consuming';
         }
 
-        if (!this.peerHost) {
-            const h = msg.match(HOST);
-            if (h) this.peerHost = h[1];
+        this.#negotiation.observe(record, event, this, bodyEnd);
+        if (kind === 'serverhello' || /^Negotiated (?:protocol|TLS) version\b/i.test(pl.msg)) {
+            this.tlsVersion = this.#negotiation.protocol().selected.value;
         }
-
-
-		captureFailureReason(this, msg);
+        this.sawHandshakeFinished = Boolean(this.#negotiation.completion);
+        const captureDiagnostic = (text, offset, message = 'JSSE diagnostic', direction) =>
+            captureFailureReason(this, text, tlsRecordEvidence(record, message, direction, offset), this.#negotiation.closing);
+        captureDiagnostic(pl.msg, record.prefixLength - 1);
+        if (this._failureDetails) {
+            for (let offset = record.prefixLength; offset < bodyEnd; offset++) captureDiagnostic(rawLines[offset], offset);
+        }
+        const alert = readTlsAlert(pl.msg, rawLines, { tlsVersion: this.tlsVersion, bodyEnd });
+        if (alert?.reason) captureDiagnostic(alert.reason, record.prefixLength - 1, 'Alert',
+            ['Consumed', 'Received'].includes(alert.action) ? 'peer-to-local' : 'local-to-peer');
     }
 
     markCorrelationAmbiguous(reason, quality = this._legacyRecord ? 'ambiguous-legacy' : 'ambiguous-thread') {
@@ -525,20 +501,21 @@ class Interaction {
         if (!this.correlationWarnings.includes(reason)) this.correlationWarnings.push(reason);
     }
 
-    finalizeSummary() {
+    finalizeSummary(source) {
+        this.negotiation = this.#negotiation.summarize(this, source);
+        this.tlsVersion = this.negotiation.protocol?.selected.value ?? null;
+        this.negotiatedCipherSuite = this.negotiation.cipherSuite?.value?.name ?? null;
+        this.cipherSuite = this.negotiatedCipherSuite;
+        this.handshakeCompletionLine = this.negotiation.handshake.status === 'ambiguous'
+            ? null : this.#negotiation.completion?.evidence.at(-1)?.startLine ?? null;
         const transportFailure = summarizeTlsTransportFailure(this.failureReason, {
             sawClientHello: this.sawClientHello,
             sawServerHello: this.sawServerHello,
         });
         if (transportFailure) this.failureReason = transportFailure;
 
-        if (this.sawHandshakeFinished && !this.failureReason) {
-            this.outcome = 'success';
-        }			 else if (this.failureReason) {
-            this.outcome = 'failure';
-        } else {
-            this.outcome = 'unknown';
-        }
+        this.outcome = this.negotiation.handshake.status === 'completed' ? 'success'
+            : this.negotiation.handshake.status === 'failed' ? 'failure' : 'unknown';
 
 
         if (this.outcome === 'unknown') {
@@ -557,16 +534,14 @@ class Interaction {
             initiatedByLocal: this.initiatedByLocal,
             initiatedByPeer: this.initiatedByPeer,
         });
+        this.sni = this.negotiation.scope.sni.value;
+        this.peerHost = this.negotiation.scope.peerHost.value;
         this.peerHostSource = this.peerHost ? 'explicit' : this.direction === 'outbound' && this.sni ? 'outbound-sni' : null;
         this.peerHost = resolveTlsPeerHost({
             peerHost: this.peerHost,
             sni: this.sni,
             direction: this.direction,
         });
-
-        if (this.negotiatedCipherSuite) {
-            this.cipherSuite = this.negotiatedCipherSuite;
-        }
 
         this.threadCount = this.tids.size || this.threads.size || null;
 		this.tidDisplay = this.tids.size > 0 ? Array.from(this.tids).join(', ') : '—';
@@ -602,10 +577,9 @@ class Interaction {
     }
 }
 
-export function splitIntoInteractionsFromLines(lines) {
+export function splitIntoInteractionsFromLines(lines, { sourceId = 'source:0', sourceName = null, records = readTlsRecords(lines) } = {}) {
     const result = [];
     const currentByThread = new Map();
-    const records = readTlsRecords(lines);
     const orphanBefore = new Map();
     // Resolve a tentative isolated-record boundary before the next boundary
     // or finalization, so uncertainty cannot be lost across several groups.
@@ -630,9 +604,11 @@ export function splitIntoInteractionsFromLines(lines) {
     };
     for (const record of records) {
         const pl = record.pl;
+        const bodyEnd = tlsRecordBodyEnd(record.rawLines, { format: pl.format, message: pl.msg, prefixLength: record.prefixLength });
+        const event = readTlsHandshakeRecord(record, bodyEnd);
         const key = pl.tid ? 'tid:' + pl.tid.toUpperCase() : 'legacy';
         let current = currentByThread.get(key);
-        const clientHello = /^(?:Produced|Consuming|Legacy) ClientHello\b/.test(pl.msg);
+        const clientHello = event?.kind === 'clienthello';
         let boundaryWarning = null;
         let isolatedPredecessor = null;
         if (clientHello && current?.hasAnyContent()) {
@@ -655,41 +631,52 @@ export function splitIntoInteractionsFromLines(lines) {
             }
         }
         if (!current) { current = new Interaction(); currentByThread.set(key, current); }
+        if (!pl.tid && pl.format !== 'legacy') {
+            current.markCorrelationAmbiguous('A JSSE thread identifier is missing. Records cannot be attributed reliably.');
+        }
         if (isolatedPredecessor) orphanBefore.set(current, isolatedPredecessor);
         if (boundaryWarning) current.markCorrelationAmbiguous(boundaryWarning, pl.format === 'legacy' ? 'ambiguous-legacy' : 'ambiguous-thread');
+        const rawStart = current.rawLines.length;
         current.observedRecords.push({
             message: pl.msg, epochMillis: pl.epochMillis, tsRaw: pl.tsRaw,
-            format: pl.format, prefixLength: record.prefixLength,
-            rawStart: current.rawLines.length,
-            rawEnd: current.rawLines.length + record.rawLines.length,
+            format: pl.format, prefixLength: record.prefixLength, rawStart,
+            rawEnd: rawStart + record.rawLines.length, bodyEnd: rawStart + bodyEnd,
             sourceStart: record.sourceStart,
+            handshakeKind: event?.kind,
+            action: event?.action,
+            ...(event?.selectedVersions?.length ? { selectedVersions: event.selectedVersions } : {}),
         });
-        pl.completeBody = record.rawLines.some(line => /^\)\s*$/.test(line)) || /\}\)\s*$/.test(pl.msg)
-            || (pl.format === 'expanded' && record.rawLines.some(line => /^\}\s*$/.test(line)));
         current.addRawLine(record.rawLines[0], pl);
-        let details = pl.format !== 'compact' || /\(\s*$/.test(pl.msg);
         for (let i = 1; i < record.rawLines.length; i++) {
             // Expanded headers are metadata; the actual message is already processed.
-            const metadata = i < record.prefixLength;
-            current.addRawLine(record.rawLines[i], null, details && !metadata);
-            if (pl.format === 'compact' && /^\)\s*$/.test(record.rawLines[i])) details = false;
-            if (pl.format === 'expanded' && /^\}\s*$/.test(record.rawLines[i])) details = false;
+            current.addRawLine(record.rawLines[i], null, i >= record.prefixLength && i < bodyEnd);
         }
         if (PRODUCED_CLIENT_CERTIFICATE.test(pl.msg)
-            && /"certificate_list"\s*:\s*\[\s*\]/.test(record.rawLines.join('\n'))) current.clientCertificateEmpty = true;
-        const alert = readTlsAlert(pl.msg, record.rawLines, { tlsVersion: current.tlsVersion });
-        if (alert?.reason) captureFailureReason(current, alert.reason);
+            && /"certificate_list"\s*:\s*\[\s*\]/.test(record.rawLines.slice(0, bodyEnd).join('\n'))) current.clientCertificateEmpty = true;
+        current.observe(record, event, bodyEnd);
     }
     for (const key of currentByThread.keys()) finish(key);
-    result.forEach((interaction, index) => { interaction.finalizeSummary(); interaction.id = index + 1; });
+    result.forEach((interaction, index) => {
+        interaction.id = index + 1;
+        interaction.finalizeSummary({ sourceId, sourceName });
+    });
     return result;
 }
 
-export function analyzeTlsLog(text) {
-    const interactions = splitIntoInteractionsFromLines(String(text ?? '').replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n'));
+export function analyzeTlsLog(text, { sourceId = 'source:0', sourceName = null } = {}) {
+    const lines = String(text ?? '').replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
+    const records = readTlsRecords(lines);
+    const source = { sourceId, sourceName };
+    const runtime = readTlsRuntime(lines.slice(0, records.length ? records[0].sourceStart - 1 : lines.length), source);
+    const interactions = splitIntoInteractionsFromLines(lines, { ...source, records });
     const warnings = [];
-    if (!interactions.length) warnings.push('No recognizable SunJSSE handshake or TLS failure was found. Use javax.net.debug=ssl,handshake; custom logging formats may need conversion.');
+    if (!interactions.length) warnings.push(runtime.hasMetadata
+        ? 'Java metadata was reported. No SunJSSE handshake was captured to establish an actual TLS selection.'
+        : 'No recognizable SunJSSE handshake or TLS failure was found. Use javax.net.debug=ssl,handshake; custom logging formats may need conversion.');
     if (interactions.some(item => item.correlationQuality === 'ambiguous-legacy')) warnings.push('Unresolved or interleaved legacy handshake bodies cannot be assigned reliably. Results remain unknown; capture each connection separately.');
     if (interactions.some(item => item.correlationQuality === 'ambiguous-thread')) warnings.push('Conflicting handshake records share a JVM thread. Their connection identity is ambiguous; outcomes remain unknown. Capture the connections separately.');
-    return { interactions, warnings, status: !interactions.length ? 'unsupported' : warnings.length ? 'partial' : 'success' };
+    if (interactions.some(item => item.negotiation.protocol?.selected.status === 'inconsistent')) {
+        warnings.push('Conflicting negotiated protocol evidence was found. Inspect the sources for the affected interaction.');
+    }
+    return { interactions, warnings, runtime, status: !interactions.length && !runtime.hasMetadata ? 'unsupported' : warnings.length ? 'partial' : 'success' };
 }

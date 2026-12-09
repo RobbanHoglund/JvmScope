@@ -1,5 +1,6 @@
 import { classifyTlsFailureEvidence, readTlsAlert, isTlsCorrelationAmbiguous, TLS_KEY_EXCHANGE_MESSAGE } from './tls-core.js';
 import { explainIssueText } from './tls-explanations.js';
+import { tlsRecordBodyEnd, TLS_DIAGNOSTIC } from './tls-log-records.js';
 
 const MESSAGE = /^(Produced|Consuming)\s+(?:(client|server)\s+)?(ClientHello|ServerHello|HelloRetryRequest|EncryptedExtensions|CertificateRequest|CertificateVerify|Certificate|Finished|NewSessionTicket|KeyUpdate|ClientKeyExchange|ServerKeyExchange|ServerHelloDone|EndOfEarlyData)\b/i;
 const reliableTime = value => Number.isSafeInteger(value) && value >= 0 && value < Number.MAX_SAFE_INTEGER && Number.isFinite(new Date(value).getTime());
@@ -10,8 +11,12 @@ export function tlsObservedSequence(interaction) {
     if (interaction.correlationQuality === 'ambiguous-legacy') return [];
     const ambiguous = isTlsCorrelationAmbiguous(interaction);
     const events = [];
-    let producedFinished = false, consumedFinished = false, completed = false;
+    const closeErrors = new Set((interaction.negotiation?.handshake.postHandshakeIssues || [])
+        .filter(item => item.key === 'socket_close_error').map(item => item.evidence.startLine));
     for (const record of interaction.observedRecords || []) {
+        const bodyEnd = record.bodyEnd ?? tlsRecordBodyEnd(interaction.rawLines, record);
+        const completed = !ambiguous && Number.isInteger(interaction.handshakeCompletionLine)
+            && record.sourceStart + record.prefixLength - 1 > interaction.handshakeCompletionLine;
         const add = (title, action, kind, offset = record.prefixLength - 1) => {
             const rawIndex = record.rawStart + offset;
             events.push({ title, action, kind, rawIndex,
@@ -23,17 +28,14 @@ export function tlsObservedSequence(interaction) {
         const match = record.message.match(MESSAGE) || record.message.match(TLS_KEY_EXCHANGE_MESSAGE);
         if (match) {
             const action = match[1].toLowerCase() === 'produced' ? 'Produced' : 'Consumed';
-            add([match[2], match[3]].filter(Boolean).join(' '), action, 'handshake');
-            if (/^(?:Produced|Consuming) (?:client |server )?Finished handshake message/.test(record.message)) {
-                if (action === 'Produced') producedFinished = true;
-                else consumedFinished = true;
-                completed ||= !ambiguous && producedFinished && consumedFinished;
-            }
+            add(record.handshakeKind === 'helloretryrequest' ? 'HelloRetryRequest'
+                : [match[2], match[3]].filter(Boolean).join(' '), action, 'handshake');
         } else if (/^Handshake (completed|finished)\b/i.test(record.message)) {
             add('Handshake completion', 'Observed', 'handshake');
-            completed = !ambiguous;
         } else if (/^(Produced|Consuming|Received|Sent)\s+alert\b/i.test(record.message)) {
-            const alert = readTlsAlert(record.message, interaction.rawLines.slice(record.rawStart, record.rawEnd), { tlsVersion: interaction.tlsVersion });
+            const alert = readTlsAlert(record.message, interaction.rawLines, {
+                rawStart: record.rawStart, bodyEnd, tlsVersion: interaction.tlsVersion,
+            });
             const verb = record.message.split(/\s/)[0].toLowerCase();
             const title = alert?.level === 'fatal' ? 'Fatal alert'
                 : alert?.isFailure ? `TLS 1.3 error alert (reported level: ${alert.level || 'not captured'})` : 'Alert';
@@ -42,15 +44,17 @@ export function tlsObservedSequence(interaction) {
         } else if (record.format === 'legacy' && /^\*\*\*\s/.test(interaction.rawLines[record.rawStart])) {
             add(interaction.rawLines[record.rawStart].replace(/^\*\*\*\s*/, ''), 'Observed', 'handshake');
         }
-        const diagnosticRecord = /Fatal\s*\(|exception|fatal alert|handshake failed|(?:SEND|RECV).*ALERT:/i.test(record.message);
-        const evidence = classifyTlsFailureEvidence(record.message, { sawHandshakeFinished: completed });
+        const evidenceAt = (text, offset) => classifyTlsFailureEvidence(text, {
+            sawHandshakeFinished: completed, closing: closeErrors.has(record.sourceStart + offset),
+        });
+        const evidence = evidenceAt(record.message, record.prefixLength - 1);
         if (evidence) add(evidence.text, /^Received fatal alert:/i.test(evidence.text) ? 'Received' : /^Sent fatal alert:/i.test(evidence.text) ? 'Sent' : 'Diagnostic', evidence.promotesHandshakeFailure ? 'failure' : evidence.phase === 'post-handshake' ? 'transport' : 'hint');
-        if (!diagnosticRecord) continue;
+        if (!TLS_DIAGNOSTIC.test(record.message)) continue;
         // Body diagnostics point to the exact physical source line, even when
         // other threads' records occur between this interaction's records.
-        for (let offset = record.prefixLength; offset < record.rawEnd - record.rawStart; offset++) {
+        for (let offset = record.prefixLength; offset < bodyEnd - record.rawStart; offset++) {
             const text = interaction.rawLines[record.rawStart + offset];
-            const detail = classifyTlsFailureEvidence(text, { sawHandshakeFinished: completed });
+            const detail = evidenceAt(text, offset);
             if (detail) add(detail.text, 'Diagnostic', detail.promotesHandshakeFailure ? 'failure' : detail.phase === 'post-handshake' ? 'transport' : 'hint', offset);
         }
     }
@@ -65,7 +69,7 @@ export function tlsDiagnosis(interaction) {
         return key && !['Received fatal alert:', 'local-fatal'].includes(key)
             ? key.replaceAll('_', ' ') : interaction.failureReason || 'TLS failure';
     }
-    return interaction.outcome === 'success' ? 'Finished exchange observed' : 'No final outcome captured';
+    return interaction.outcome === 'success' ? 'Local handshake completion observed' : 'No final outcome captured';
 }
 
 export function tlsCaptureCoverage(interaction) {
@@ -73,7 +77,7 @@ export function tlsCaptureCoverage(interaction) {
     return [
         `ClientHello: ${interaction.sawClientHello ? 'observed' : 'not captured'}`,
         `ServerHello: ${interaction.sawServerHello ? 'observed' : 'not captured'}`,
-        `Finished exchange: ${interaction.sawHandshakeFinished ? 'observed' : 'not captured'}`,
+        `Local completion: ${interaction.sawHandshakeFinished ? 'observed' : 'not captured'}`,
         ...(interaction.timeQuality === 'reversed' ? ['Clock moves backwards; span and period filtering unavailable']
             : interaction.timeQuality === 'unavailable' ? ['Incomplete or ambiguous clock; span and period filtering unavailable'] : []),
     ].join(' · ');

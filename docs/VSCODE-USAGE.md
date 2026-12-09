@@ -55,6 +55,9 @@ Alternatively, build the package using the instructions below. Requires VS Code
   Context menus and the Command Palette use plain text labels; the thread-tree and
   shield icons identify the analyzers on toolbar buttons.
 - Select several thread dump files to compare snapshots. TLS analysis opens one log at a time.
+- In the TLS inspector, use **Negotiated security** to compare key exchange,
+  authentication and completion. Evidence buttons jump to the original
+  source lines. [TLS negotiation guide](TLS-NEGOTIATION.md)
 - Run either **Analyze as…** command from the Command Palette to analyze the active editor, including unsaved changes and untitled documents.
 - Inside an analyzer, use **Choose dumps / Choose log** to open the native file picker, or try the bundled examples.
 - **Raw dump** opens JvmScope's evidence workspace inside the analysis tab. **Exact** is first and is the default for new evidence views, showing the complete snapshot text. Choose **Annotated** for thread filters, lock inspection and links to Details/Graph. Search works in both modes; returning to an existing view keeps its current mode. **Open as text** opens the complete snapshot in a read-only VS Code editor. Copy controls use the VS Code clipboard. Findings and graph exports use a Save dialog.

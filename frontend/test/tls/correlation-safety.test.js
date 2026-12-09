@@ -11,6 +11,7 @@ const line = (msg, tid = 'A', expanded = false) => expanded
     : `javax.net.ssl|DEBUG|${tid}|worker|2026-10-04 12:00:00.000 UTC|Handshake.java:1|${msg}`;
 const messages = ['Produced ClientHello handshake message', 'Consuming ServerHello handshake message',
     'Produced client Finished handshake message', 'Consuming server Finished handshake message'];
+const complete = [...messages, 'Handshake completed'];
 const parse = parts => analyzeTlsLog(parts.join('\n'));
 
 test('two incomplete connections interleaved on one thread cannot borrow each other’s Finished', () => {
@@ -40,9 +41,9 @@ test('two incomplete connections interleaved on one thread cannot borrow each ot
 });
 
 test('complete sequential connections, separate threads and HelloRetryRequest remain attributable', () => {
-    const full = messages.map(m => line(m));
+    const full = complete.map(m => line(m));
     assert.deepEqual(parse([...full, ...full]).interactions.map(i => i.outcome), ['success', 'success']);
-    const parallel = messages.flatMap(m => [line(m,'A'), line(m,'B')]);
+    const parallel = complete.flatMap(m => [line(m,'A'), line(m,'B')]);
     assert.deepEqual(parse(parallel).interactions.map(i => i.outcome), ['success', 'success']);
     const retry = parse([full[0], line('Consuming HelloRetryRequest handshake message'), ...full]);
     assert.equal(retry.interactions.length, 1);
@@ -69,8 +70,8 @@ test('missing records cannot resolve an unfinished same-thread boundary', () => 
 });
 
 test('uncertainty persists on the affected thread, but completed failures and other threads stay independent', () => {
-    const full = messages.map(m => line(m));
-    const uncertain = parse([full[0], ...full, ...full, ...messages.map(m => line(m, 'B'))]);
+    const full = complete.map(m => line(m));
+    const uncertain = parse([full[0], ...full, ...full, ...complete.map(m => line(m, 'B'))]);
     assert.deepEqual(uncertain.interactions.map(it => it.outcome), ['unknown', 'unknown', 'unknown', 'success']);
     assert.deepEqual(parse([full[1], ...full]).interactions.map(it => it.outcome), ['unknown', 'unknown']);
     assert.deepEqual(parse([full[0], full[0], line('Received fatal alert: certificate_unknown'), ...full]).interactions.map(it => it.outcome), ['unknown', 'unknown', 'unknown']);
@@ -78,7 +79,7 @@ test('uncertainty persists on the affected thread, but completed failures and ot
 });
 
 test('contradicting Finished roles, duplicates and extra ServerHello cannot establish success', () => {
-    const full = messages.map(m => line(m));
+    const full = complete.map(m => line(m));
     for (const records of [[full[0],full[1],line('Produced server Finished handshake message'),full[3]],
         [...full,full[2]], [...full,full[1]]]) {
         const result = parse(records);
@@ -120,17 +121,19 @@ test('endpoint contradictions without ClientHello and during retries remain unkn
     }
 });
 
-test('compatible partial Finished exchanges and client/server retries retain success without contaminating other threads', () => {
+test('compatible Finished pairs and retries still need completion evidence', () => {
     const partials = [['Produced client Finished handshake message', 'Consuming server Finished handshake message'],
         ['Produced server Finished handshake message', 'Consuming client Finished handshake message']];
     const retries = [[messages[0], 'Consuming HelloRetryRequest handshake message', ...messages],
         ['Consuming ClientHello handshake message', 'Produced HelloRetryRequest handshake message',
             'Consuming ClientHello handshake message', 'Produced ServerHello handshake message', ...partials[1]]];
     for (const observations of [...partials, ...retries]) for (const expanded of [false, true]) {
-        assert.equal(parse(observations.map(m => line(m, 'A', expanded))).interactions[0].outcome, 'success');
+        const records = observations.map(m => line(m, 'A', expanded));
+        assert.equal(parse(records).interactions[0].outcome, 'unknown');
+        assert.equal(parse([...records, line('Handshake completed', 'A', expanded)]).interactions[0].outcome, 'success');
     }
     const bad = ['Produced client Finished handshake message', 'Consuming client Finished handshake message'].map(m => line(m));
-    assert.deepEqual(parse([...bad, ...messages.map(m => line(m, 'B'))]).interactions.map(it => it.outcome), ['unknown', 'success']);
+    assert.deepEqual(parse([...bad, ...complete.map(m => line(m, 'B'))]).interactions.map(it => it.outcome), ['unknown', 'success']);
 });
 
 test('removing a ServerHello block never proves that reset happened before it', () => {
@@ -150,7 +153,7 @@ test('removing a ServerHello block never proves that reset happened before it', 
 });
 
 test('post-completion reset stays transport evidence, and explicit fatal client-auth rejection stays failure', () => {
-    const full = messages.map(m => line(m));
+    const full = complete.map(m => line(m));
     assert.equal(parse([...full,line('java.net.SocketException: Connection reset')]).interactions[0].outcome,'success');
     assert.equal(parse([...full,line('Received fatal alert: certificate_required')]).interactions[0].outcome,'failure');
 });
@@ -189,7 +192,7 @@ test('legacy unfinished boundaries stay unknown with one thread name or missing 
 });
 
 test('legacy complete and fatally ended handshakes permit a new attributable handshake', () => {
-    const full = [...legacyHello, ...legacyEnd];
+    const full = [...legacyHello, ...legacyEnd, '%% Cached client session: [Session-2, TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA]'];
     assert.deepEqual(parse(full).interactions.map(it => it.outcome), ['success']);
     assert.deepEqual(parse([...full, ...full]).interactions.map(it => it.outcome), ['success', 'success']);
     assert.deepEqual(parse([...legacyHello, 'worker, RECV TLSv1.2 ALERT: fatal, description = certificate_unknown', ...full]).interactions.map(it => it.outcome), ['failure', 'success']);

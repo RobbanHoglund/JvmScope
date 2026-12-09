@@ -81,7 +81,7 @@ function createServer() {
     });
     register('analyze_thread_dumps', 'Analyze 1–50 Java thread-dump files in supplied order with JvmScope rules. Reports deadlocks, contention, measured counters, coverage and uncertainty. offset/limit page snapshots; sublists expose omitted counts. Combined input limit 64 MiB.',
         z.object({ paths: z.array(file).min(1).max(50), ...pagination }).strict());
-    register('analyze_tls_log', 'Analyze one SunJSSE TLS log using JvmScope. Reports handshake outcomes, negotiated protocol, alert direction, correlation uncertainty and physical source ranges. offset/limit page interactions. 64 MiB maximum.',
+    register('analyze_tls_log', 'Analyze one SunJSSE TLS log using JvmScope. Reports negotiated protocol, cipher and key exchange, authentication, validation, handshake outcome, correlation and physical source ranges. offset/limit page interactions. 64 MiB maximum.',
         z.object({ path: file, ...pagination }).strict());
     register('analyze_gc_log', 'Analyze one HotSpot GC log (supported Java 8–27 formats). Reports JVM sessions, pause statistics and evidence-based findings; concurrent cycles/stalls remain separate from stop-the-world pauses. offset/limit page findings. 64 MiB maximum.',
         z.object({ path: file, session: z.number().int().min(0).optional(), pauseBudgetMs: z.number().positive().max(60000).default(200), ...pagination }).strict());

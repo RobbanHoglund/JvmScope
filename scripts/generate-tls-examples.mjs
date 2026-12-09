@@ -9,7 +9,7 @@ const interactions = analyzeTlsLog(text).interactions;
 await mkdir(directory, { recursive: true });
 await writeFile(new URL('comprehensive-tls.txt', directory), text, 'utf8');
 const scenarios = {
-    'tls-timeout.txt': interaction => /Read timed out/.test(interaction.failureReason || ''),
+    'tls-timeout.txt': interaction => interaction.failureEvidence.some(item => item.key === 'socket_timeout'),
     'tls-hostname-mismatch.txt': interaction => /Certificate name mismatch/.test(interaction.failureReason || ''),
     'tls-expired-certificate.txt': interaction => /certificate_expired/.test(interaction.failureReason || ''),
     'tls-alpn-mismatch.txt': interaction => /no_application_protocol/.test(interaction.failureReason || ''),

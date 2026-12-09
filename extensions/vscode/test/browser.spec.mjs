@@ -1531,6 +1531,31 @@ test('VS Code TLS sequence and raw lines navigate original physical source coord
     await expect.poll(()=>host.messages.filter(m=>m.action==='syncSources').at(-1)?.sourceIds).toEqual([]);
 });
 
+test('VS Code TLS shows hybrid selection and opens the actual ServerHello group line in a narrow pane', async ({ host, page }) => {
+    await page.setViewportSize({ width: 468, height: 850 });
+    await host.open('/jvmscope/tls.html');
+    const name = 'jdk27-tlsv1.3-success-client.txt';
+    const text = await capture(`frontend/test/tls/fixtures/runtime/${name}`);
+    const sourceId = 'c8a9b5b2-be0e-4ebe-9f22-d5ae008750e1';
+    await host.load([{ name, text, hostSourceId: sourceId }]);
+    const security = page.locator('#tlsInspector .tls-security');
+    await expect(security.getByRole('heading', { name: 'Negotiated security' })).toBeVisible();
+    const selectedGroup = security.locator('[data-security-fact="group"]').first();
+    await expect(selectedGroup).toContainText('X25519MLKEM768');
+    await expect(security.locator('[data-security-fact="serverSig"]').first()).toContainText('rsa_pss_rsae_sha256');
+    for (const theme of Object.keys(themePalettes)) {
+        await applyTheme(page, theme);
+        for (const selector of ['h3', 'dt', '.is-completed', '.is-hybrid', '.tls-evidence-link', '.tls-security-conclusion p', 'summary']) {
+            await expectReadable(security.locator(selector).first());
+        }
+        expect(await security.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    }
+    await selectedGroup.getByRole('button', { name: /Show evidence/ }).first().click();
+    const request = () => host.messages.filter(message => message.action === 'openSource').at(-1);
+    await expect.poll(() => request()?.sourceId).toBe(sourceId);
+    expect(text.split(/\r?\n/)[request().startLine - 1]).toMatch(/"named group": X25519MLKEM768/);
+});
+
 test('VS Code rejects invalid input once and preserves a valid session on an invalid replacement',async({host})=>{
     await host.open('/jvmscope/tda.html');
     const invalid={name:'unsupported.log',text:'This file is not a thread dump.'};

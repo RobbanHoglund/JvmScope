@@ -268,7 +268,7 @@ test('real mutual TLS exposes certificate facts, source evidence and accessible 
     await page.locator('#tlsInvestigateColumns').dispatchEvent('click');
     const text = readFileSync(new URL('../fixtures/runtime/jdk25-tlsv1.3-mutual-client.txt', import.meta.url), 'utf8');
     await upload(page, text);
-    await expect(inspector(page)).toContainText('Finished exchange observed');
+    await expect(inspector(page)).toContainText('Local handshake completion observed');
     await expect(inspector(page).locator('.tls-event-list')).toContainText('CertificateRequest');
     await page.locator('#tlsSequenceTab').focus();
     await page.keyboard.press('ArrowRight');
@@ -290,7 +290,7 @@ test('unknown and ambiguous captures stay explicit, and hostile diagnostics rema
     await expect(inspector(page)).toContainText('No final outcome captured');
     await expect(inspector(page).locator('.tls-inspector-facts')).toContainText('Outcome not captured');
     await expect(inspector(page).locator('.tls-verdict p')).toContainText('no final success or failure was captured');
-    await expect(inspector(page)).toContainText('Finished exchange: not captured');
+    await expect(inspector(page)).toContainText('Local completion: not captured');
     await expect(inspector(page)).toContainText('No clock');
     await upload(page, 'a, WRITE: TLSv1.2 Handshake, length = 1\n*** ClientHello, TLSv1.2\nb, READ: TLSv1.2 Handshake, length = 1\n*** ServerHello, TLSv1.2\n*** Finished');
     await expect(inspector(page)).toContainText('Grouping uncertain');
@@ -311,7 +311,7 @@ for (const format of ['compact', 'expanded']) test(`${format} unresolved TLS gro
     const exchange = ['Produced ClientHello handshake message', 'Consuming ServerHello handshake message',
         'Produced client Finished handshake message', 'Consuming server Finished handshake message'];
     const text = [record(exchange[0]), ...exchange.map(message => record(message)),
-        ...exchange.map(message => record(message)), ...exchange.map(message => record(message, 'B'))].join('\n');
+        ...exchange.map(message => record(message)), ...[...exchange, 'Handshake completed'].map(message => record(message, 'B'))].join('\n');
     await page.locator('#tlsInvestigateColumns').dispatchEvent('click');
     await upload(page, text);
     await expect(page.locator('#rowCount')).toHaveText('4 / 4 interactions');
@@ -334,7 +334,7 @@ for (const format of ['compact', 'expanded']) test(`${format} unresolved TLS gro
     await expect(page.locator('#tlsModalBody')).toContainText('Not attributable');
     await page.locator('#copySummaryBtn').click();
     await expect(page.locator('#copySummaryBtn')).toContainText('Copied');
-    const summary = await page.evaluate(() => navigator.clipboard.readText());
+    const summary = (await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r\n', '\n');
     expect(summary).toContain('Outcome: UNKNOWN\n');
     expect(summary).toContain('Outcome explanation:');
     expect(summary).toContain('rest of this log');

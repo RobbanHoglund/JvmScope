@@ -45,6 +45,7 @@ export function prepareTlsAnalysis(interactions) {
             ? explainIssueText(interaction.failureReason || interaction.outcomeReason)?.key ?? 'other' : null,
         search: [interaction.outcome, interaction.direction, interaction.dir, interaction.tidDisplay,
             interaction.peerHost, interaction.sni, interaction.tlsVersion, interaction.cipherSuite,
+            interaction.negotiation?.selectedGroup?.value?.name, interaction.negotiation?.keyExchange?.value,
             interaction.failureReason, interaction.startTsRaw, interaction.endTsRaw,
             interaction.clientCertSubject, interaction.clientCertSubjectCn,
             interaction.certificateAuthoritiesText, interaction.certificateAuthoritiesRaw]

@@ -13,7 +13,7 @@ test('TLS recovered timeouts and server certificate hints keep correct outcomes 
     await page.locator('#tlsInvestigateColumns').dispatchEvent('click');
     await upload(page, fixture('review/jdk17-recovered-read-timeout.txt'), 'recovered.txt');
     await expect(page.locator('#tlsTableBody .status-badge')).toHaveText('success');
-    await expect(page.locator('#tlsInspector')).toContainText('Finished exchange observed');
+    await expect(page.locator('#tlsInspector')).toContainText('Local handshake completion observed');
     await page.locator('#onlyFailuresToggle').check();
     await expect(page.locator('#rowCount')).toHaveText('0 / 1 interactions');
     await page.locator('#onlyFailuresToggle').uncheck();

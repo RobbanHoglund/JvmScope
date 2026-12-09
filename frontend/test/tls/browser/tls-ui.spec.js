@@ -433,11 +433,12 @@ test('distinguishes incomplete evidence and later transport errors in details', 
         jsse('Produced ClientHello handshake message'),
         jsse('Consuming server Finished handshake message'),
         jsse('Produced client Finished handshake message'),
+        jsse('Handshake completed'),
         jsse('java.net.SocketException: Connection reset'),
     ].join('\n'));
     await expect(row(page, 1)).toContainText('success');
     await row(page, 1).getByRole('button', { name: 'Details', exact: true }).click();
-    await expect(details(page)).toContainText('Diagnostics after the observed Finished exchange');
+    await expect(details(page)).toContainText('Diagnostics after local handshake completion');
     await expect(details(page)).toContainText('java.net.SocketException: Connection reset');
     await expect(details(page)).not.toContainText('Failure reason');
 });

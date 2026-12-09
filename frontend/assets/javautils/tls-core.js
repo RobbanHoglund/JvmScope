@@ -69,8 +69,14 @@ const FAILURE_REASON_RULES = Object.freeze([
     {
         key: 'pkix',
         priority: 85,
-        regex: /PKIX path building failed.*$/i,
+        regex: /PKIX path (?:building|validation) failed.*$/i,
         normalize: (match) => match[0].trim(),
+    },
+    {
+        key: 'handshake_verification',
+        priority: 86,
+        regex: /(?:Finished (?:message |handshake )?(?:verification failed|verify_data (?:mismatch|is incorrect))|(?:Finished|CertificateVerify) message cannot be verified|Invalid (?:Finished|CertificateVerify) (?:message|signature)|(?:Invalid|Incorrect) verify_data in Finished message).*$/i,
+        normalize: match => match[0].trim(),
     },
     {
         key: 'no_common_cipher_suite',
@@ -118,11 +124,10 @@ const FAILURE_REASON_RULES = Object.freeze([
 
 // Read only the structured payload of an actual JSSE alert record. A fatal
 // alert is evidence even when the capture ends before the following exception.
-export function readTlsAlert(message, rawLines, { tlsVersion = null } = {}) {
+export function readTlsAlert(message, rawLines, { tlsVersion = null, rawStart = 0, bodyEnd = rawLines.length } = {}) {
     const verb = String(message).match(/^(Received|Consuming|Produced|Sent)\s+alert message\b/i)?.[1]?.toLowerCase();
     if (!verb) return null;
-    const end = rawLines.findIndex((line, index) => index > 0 && /^\)\s*$/.test(line));
-    const payload = rawLines.slice(0, end < 0 ? rawLines.length : end).join('\n').match(/"Alert"\s*:\s*\{([^}]*)/)?.[1];
+    const payload = rawLines.slice(rawStart, bodyEnd).join('\n').match(/"Alert"\s*:\s*\{([^}]*)/)?.[1];
     if (payload == null) return null;
     const level = payload.match(/"level"\s*:\s*"(warning|fatal)"/i)?.[1]?.toLowerCase();
     const description = payload.match(/"description"\s*:\s*"([a-z0-9_]+)"/i)?.[1]?.toLowerCase() || null;
@@ -167,11 +172,19 @@ export function certificateCommonName(subject) {
 
 export function classifyTlsFailureEvidence(text, {
     sawHandshakeFinished = false,
+    closing = false,
 } = {}) {
+    if (sawHandshakeFinished && closing && !/(?:received|sent) fatal alert:/i.test(text)
+        && /\bSocketException\b|closing inbound before receiving peer's close_notify|^(?:SSLSocket )?duplex close failed|^input stream close depletion failed/i.test(text)) {
+        return { key: 'socket_close_error', priority: 50, text: text.trim().replace(/\s*\($/, ''),
+            phase: 'post-handshake', promotesHandshakeFailure: false };
+    }
     const evidence = matchTlsFailureReason(text);
     if (!evidence) return null;
 
-    const phase = sawHandshakeFinished ? 'post-handshake' : 'handshake';
+    const handshakeError = /fatal|verification/.test(evidence.key)
+        || ['ssl_handshake_exception', 'pkix', 'no_common_cipher_suite'].includes(evidence.key);
+    const phase = sawHandshakeFinished && !handshakeError ? 'post-handshake' : 'handshake';
     return {
         ...evidence,
         phase,
@@ -181,7 +194,7 @@ export function classifyTlsFailureEvidence(text, {
         // Socket timeouts can be retried on the same SSLSocket. They are not
         // terminal evidence, including when the capture ends before recovery.
         promotesHandshakeFailure: !['socket_timeout', 'no_available_auth_scheme', 'keymgr_no_matching_key', 'issuers_do_not_match', 'no_x509_cert_selected'].includes(evidence.key)
-            && (phase === 'handshake' || evidence.key.includes('fatal')),
+            && phase === 'handshake',
     };
 }
 
