@@ -18,6 +18,16 @@ const COPY = {
     classical: ['Classical key exchange', 'Klassiskt nyckelutbyte'],
     pqComponent: ['Post-quantum component', 'Postkvantkomponent'],
     noneClassical: ['None in this classical group', 'Ingen i den här klassiska gruppen'],
+    noneClassicalExchange: ['None in this classical key exchange', 'Ingen i det här klassiska nyckelutbytet'],
+    noGroupRsa: ['None. RSA key transport', 'Ingen. RSA-nyckeltransport'],
+    noGroupResumed: ['None. Session resumed', 'Ingen. Sessionen återupptogs'],
+    dheGroup: ['DHE. Group name not reported by JSSE', 'DHE. JSSE rapporterar inget gruppnamn'],
+    exchangeRsa: ['Classical RSA key transport, no forward secrecy', 'Klassisk RSA-nyckeltransport utan framåtsekretess'],
+    exchangeDhe: ['Classical key exchange (DHE)', 'Klassiskt nyckelutbyte (DHE)'],
+    exchangeEcdhe: ['Classical key exchange (ECDHE)', 'Klassiskt nyckelutbyte (ECDHE)'],
+    exchangeResumed: ['No new key exchange. Session resumed', 'Inget nytt nyckelutbyte. Sessionen återupptogs'],
+    noSignatureRsa: ['None with RSA key transport', 'Ingen vid RSA-nyckeltransport'],
+    noSignatureResumed: ['None. Session resumed', 'Ingen. Sessionen återupptogs'],
     unclassifiedGroup: ['This group could not be classified.', 'Gruppen har inte kunnat klassificeras.'],
     serverSig: ['Server handshake signature', 'Serverns handskakningssignatur'],
     clientSig: ['Client handshake signature', 'Klientens handskakningssignatur'],
@@ -59,6 +69,10 @@ const COPY = {
     certSig: ['Certificate signature', 'Certifikatsignatur'],
     subject: ['Subject', 'Subjekt'],
     issuer: ['Issuer', 'Utfärdare'],
+    validFrom: ['Valid from (as logged)', 'Giltigt från (enligt loggen)'],
+    validUntil: ['Valid until (as logged)', 'Giltigt till (enligt loggen)'],
+    names: ['Subject alternative names', 'Alternativa namn (SAN)'],
+    noNames: ['None in this certificate', 'Saknas i certifikatet'],
     selfIssued: ['Same issuer and subject reported. Self-signature was not verified.', 'Samma utfärdare och subjekt rapporterades. Självsignaturen verifierades inte.'],
     partialChain: ['Partial message', 'Ofullständigt certifikatmeddelande'],
     trust: ['Certificate trust', 'Certifikattillit'],
@@ -88,6 +102,8 @@ const COPY = {
     earlyScope: ['Early data uses separate keys. A later hybrid selection gives no evidence about the protection of 0-RTT traffic.',
         'Early data använder separata nycklar. Ett senare hybridval säger inget om skyddet för 0-RTT-trafiken.'],
     transport: ['Later transport or closure diagnostics', 'Senare transport- eller stängningsdiagnostik'],
+    suppressed: ['Suppressed exception', 'Undertryckt undantag'],
+    cause: ['Nested cause', 'Underliggande orsak'],
     diagnostics: ['Extension processing diagnostics', 'Diagnostik för TLS-tillägg'],
     diagnosticsNote: ['JSSE reported ignoring extension processing at the recorded stage. Use the actual handshake messages and fatal diagnostics to establish the result.',
         'JSSE rapporterade ignorerad behandling av tillägget i den angivna fasen. Handskakningsmeddelandena och eventuella fatala fel visar resultatet.'],
@@ -142,12 +158,15 @@ const COPY = {
     'classical-alternatives-offered': ['Classical alternatives were offered.', 'Klassiska alternativ erbjöds.'],
     'classical-selected-after-hybrid-offer': ['The client offered a hybrid group. The server selected classical key exchange; the reason is not established.',
         'Klienten erbjöd en hybridgrupp. Servern valde klassiskt nyckelutbyte. Loggen visar inte varför.'],
+    'older-version-selected-after-hybrid-offer': ['The client offered a hybrid group. The negotiated TLS version predates TLS 1.3 and cannot use it.',
+        'Klienten erbjöd en hybridgrupp. Den förhandlade TLS-versionen är äldre än TLS 1.3 och kan inte använda den.'],
     'hybrid-offered-no-selection': ['A hybrid group was offered. The server’s selection was not captured.',
         'En hybridgrupp erbjöds. Serverns val saknas i loggen.'],
     'no-known-hybrid-offered': ['No known hybrid group was offered in the captured ClientHello.',
         'Ingen känd hybridgrupp erbjöds i det fångade ClientHello-meddelandet.'],
     'final-server-hello-needed': ['The final ServerHello was not captured.', 'Slutligt ServerHello saknas i loggen.'],
     checkPeer: ['Check peer support, enabled groups and group preference.', 'Kontrollera motpartens stöd, aktiva grupper och gruppprioritering.'],
+    checkVersion: ['Check TLS 1.3 support and the enabled protocol versions on both endpoints.', 'Kontrollera stöd för TLS 1.3 och aktiva protokollversioner hos båda parter.'],
     checkRuntime: ['Check the source JVM build, TLS provider and effective named groups.', 'Kontrollera käll-JVM:ens build, TLS-provider och effektiva gruppinställningar.'],
     checkServerHello: ['Capture the final ServerHello and the following handshake or failure.', 'Fånga slutligt ServerHello och efterföljande handskakning eller fel.'],
     checkError: ['Inspect the recorded diagnostic and its phase.', 'Granska den observerade diagnostiken och vilken fas den gäller.'],
@@ -164,6 +183,10 @@ const COPY = {
     'legacy-cached-session': ['Finished exchange followed by a cached legacy session', 'Finished-utbyte följt av en cachad session'],
     'legacy-protected-application-record': ['Finished exchange followed by a protected pre-TLS 1.3 application record',
         'Finished-utbyte följt av en skyddad applikationspost före TLS 1.3'],
+    'legacy-peer-finished-verified': ['Protected Finished exchange with the peer\'s Finished verified',
+        'Skyddat Finished-utbyte där motpartens Finished har verifierats'],
+    'jsse-application-read': ['Finished exchange followed by a JSSE application read',
+        'Finished-utbyte följt av att JSSE läste applikationsdata'],
     'legacy-jsse-verified-flight': ['Protected Finished exchange and subsequent JSSE activity',
         'Skyddat Finished-utbyte och efterföljande JSSE-aktivitet'],
 };
@@ -173,7 +196,26 @@ export function tlsSecurityText(language, key) {
 }
 
 const groupNames = groups => groups.map(group => group.name).join(' → ');
-const formatVersion = value => value.replace(/^TLSv/, 'TLS ');
+const formatVersion = value => value === 'TLSv1' ? 'TLS 1.0' : value.replace(/^TLSv/, 'TLS ');
+const NAME_LIMIT = 20;
+const subjectNames = names => names.slice(0, NAME_LIMIT).join(', ') + (names.length > NAME_LIMIT ? ` +${names.length - NAME_LIMIT}` : '');
+
+// Copy keys for facts that have a known reason for lacking a group or signature.
+const BASIS_TEXT = {
+    group: { 'psk-only': 'pskOnly', 'static-rsa': 'noGroupRsa', 'resumed-session': 'noGroupResumed', dhe: 'dheGroup' },
+    exchange: { 'psk-only': 'pskOnly', 'static-rsa': 'exchangeRsa', 'resumed-session': 'exchangeResumed', dhe: 'exchangeDhe', ecdhe: 'exchangeEcdhe' },
+    signature: { 'static-rsa': 'noSignatureRsa', 'resumed-session': 'noSignatureResumed' },
+};
+
+// One line for the interaction list. Empty when nothing about the group is known.
+export function tlsGroupSummary(negotiation) {
+    const group = negotiation?.selectedGroup, exchange = negotiation?.keyExchange;
+    if (group?.status === 'inconsistent') return 'Conflicting group evidence';
+    if (exchange?.status === 'inconsistent') return 'Conflicting key exchange evidence';
+    if (group?.value) return `${group.value.name} · ${exchange?.value || 'unclassified'}`;
+    return { 'psk-only': 'PSK without key share', 'static-rsa': 'RSA key transport · classical',
+        'resumed-session': 'Session resumed', dhe: 'DHE · classical', ecdhe: 'ECDHE · classical' }[group?.basis || exchange?.basis] || '';
+}
 
 export function tlsSecurityPresentation(negotiation, runtime, language = 'en') {
     const t = key => tlsSecurityText(language, key);
@@ -184,25 +226,30 @@ export function tlsSecurityPresentation(negotiation, runtime, language = 'en') {
         origins: [...new Set((fact?.evidence || []).flatMap(ref => ref.origin ? [t(ref.origin)] : []))], ...override });
     const value = (key, text, evidence = []) => row(key, { value: text, evidence });
     const list = (key, fact, format = items => items.join(', ')) => row(key, fact, items => items.length ? format(items) : t('emptyList'));
+    const basisText = (kind, fact) => {
+        const text = BASIS_TEXT[kind][fact?.basis];
+        return text ? { value: t(text) } : {};
+    };
     const signature = (key, fact) => row(key, fact, item => `${item.family ? item.family + ' / ' : ''}${item.scheme} · ${t(
-        ({ classical: 'classicalSignature', 'post-quantum': 'pqSignature' })[item.classification] || 'unknownSignature')}`);
+        ({ classical: 'classicalSignature', 'post-quantum': 'pqSignature' })[item.classification] || 'unknownSignature')}`, basisText('signature', fact));
     const scope = n?.scope;
     const suite = n?.cipherSuite;
     const group = n?.selectedGroup;
-    const pskOnly = group?.status === 'not-applicable';
     const inconsistentGroup = n?.keyExchange?.status === 'inconsistent';
     const overview = n ? [
         row('version', n.protocol?.selected, formatVersion),
         row('handshake', { value: status, evidence: status === 'completed' ? [...(n.handshake.evidence || [])].reverse()
             : n.handshake?.evidence }, t, { tone: status }),
         row('suite', suite, item => item.name),
-        row('group', group, item => item.name, pskOnly ? { value: t('pskOnly') } : {}),
+        row('group', group, item => item.name, basisText('group', group)),
         ...(suite?.value?.encryption ? [value('encryption', suite.value.encryption, suite.evidence)] : []),
         row('groupClass', n.keyExchange, t, { tone: n.keyExchange?.value,
-            ...(group?.value?.classification === 'unknown' ? { value: t('unclassifiedGroup') } : {}) }),
+            ...(group?.value?.classification === 'unknown' ? { value: t('unclassifiedGroup') }
+                : basisText('exchange', n.keyExchange)) }),
         signature('serverSig', n.authentication?.server.signature),
         row('pqComponent', inconsistentGroup ? n.keyExchange : group,
-            item => item.postQuantum || t(item.classification === 'classical' ? 'noneClassical' : 'unknown')),
+            item => item.postQuantum || t(item.classification === 'classical' ? 'noneClassical' : 'unknown'),
+            !group?.value && n.keyExchange?.value === 'classical' ? { value: t('noneClassicalExchange') } : {}),
     ] : [row('version'), value('handshake', t('incomplete')), row('suite'), row('group')];
 
     const endpoint = n ? [row('perspective', scope.perspective, t), row('sni', scope.sni),
@@ -219,7 +266,7 @@ export function tlsSecurityPresentation(negotiation, runtime, language = 'en') {
                 list('shares', hello.shares, groupNames), list('pskModes', hello.pskModes)],
         })),
         {
-            rows: [row('retry', n?.retryGroup, item => item.name), row('group', group, item => item.name),
+            rows: [row('retry', n?.retryGroup, item => item.name), row('group', group, item => item.name, basisText('group', group)),
                 list('serverGroups', n?.serverGroups, groupNames), row('legacy', n?.protocol?.legacy, formatVersion),
                 ...(suite?.value?.keyScheduleHash ? [value('hash', suite.value.keyScheduleHash, suite.evidence)] : [])],
         },
@@ -228,7 +275,9 @@ export function tlsSecurityPresentation(negotiation, runtime, language = 'en') {
         .map(([key, fact]) => ({
             ...row(key, fact, item => `${item.certificates.length || t('emptyList')}${item.coverage === 'partial-message' ? ` · ${t('partialChain')}` : ''}`),
             entries: (fact?.value?.certificates || []).map(entry => ({
-                rows: [row('subject', entry.subject), row('issuer', entry.issuer), row('publicKey', entry.publicKey), row('certSig', entry.signature)],
+                rows: [row('subject', entry.subject), row('issuer', entry.issuer), row('validFrom', entry.validFrom), row('validUntil', entry.validUntil),
+                    row('names', entry.names, names => names.length ? subjectNames(names) : t('noNames')),
+                    row('publicKey', entry.publicKey), row('certSig', entry.signature)],
                 note: entry.subject.value && entry.subject.value === entry.issuer.value ? t('selfIssued') : null,
             })),
         }));
@@ -257,7 +306,7 @@ export function tlsSecurityPresentation(negotiation, runtime, language = 'en') {
             { label: `${property} · ${t(propertyType)}` })),
     ];
     const guideChecks = { 'hybrid-failed': 'checkError', 'hybrid-incomplete': 'checkCompletion',
-        'classical-selected-after-hybrid-offer': 'checkPeer', 'no-known-hybrid-offered': 'checkRuntime',
+        'classical-selected-after-hybrid-offer': 'checkPeer', 'older-version-selected-after-hybrid-offer': 'checkVersion', 'no-known-hybrid-offered': 'checkRuntime',
         'hybrid-offered-no-selection': 'checkServerHello', 'final-server-hello-needed': 'checkServerHello' };
     const guidance = (n?.guidance || []).map(({ rule, evidence }) => ({
         rule, text: t(rule), check: guideChecks[rule] ? t(guideChecks[rule]) : null, evidence,
@@ -269,8 +318,12 @@ export function tlsSecurityPresentation(negotiation, runtime, language = 'en') {
     const headline = established === 'hybrid' ? (language === 'sv'
         ? `${version} med hybridnyckelutbyte. ${groupValue.name} kombinerar ${groupValue.classical} och ${groupValue.postQuantum}.`
         : `${version} with hybrid key exchange. ${groupValue.name} combines ${groupValue.classical} and ${groupValue.postQuantum}.`)
-        : established === 'classical' ? (language === 'sv' ? `${version} med klassiskt nyckelutbyte (${groupValue.name}).`
-            : `${version} with classical key exchange (${groupValue.name}).`) : null;
+        : n?.keyExchange?.basis === 'static-rsa' ? (language === 'sv' ? `${version} med klassisk RSA-nyckeltransport, utan framåtsekretess.`
+            : `${version} with classical RSA key transport, without forward secrecy.`)
+        : n?.keyExchange?.basis === 'resumed-session' ? (language === 'sv' ? `${version} med återupptagen session, utan nytt nyckelutbyte.`
+            : `${version} with a resumed session and no new key exchange.`)
+        : established === 'classical' ? (language === 'sv' ? `${version} med klassiskt nyckelutbyte (${groupValue?.name ?? n.keyExchange.basis.toUpperCase()}).`
+            : `${version} with classical key exchange (${groupValue?.name ?? n.keyExchange.basis.toUpperCase()}).`) : null;
     const authHeadline = sig?.classification === 'classical' ? (language === 'sv'
         ? `Servern använder en klassisk handskakningssignatur (${sig.family}).`
         : `The server uses a classical handshake signature (${sig.family}).`) : null;
@@ -278,10 +331,13 @@ export function tlsSecurityPresentation(negotiation, runtime, language = 'en') {
     return {
         overview, endpoint, offers, auth, certs, flow, runtimeRows, guidance,
         headline: [headline, authHeadline].filter(Boolean).join(' '),
-        headlineEvidence: [...(group?.evidence || []), ...(n?.authentication?.server.signature.evidence || [])],
+        headlineEvidence: [...(group?.evidence || []), ...(n?.keyExchange?.evidence || []), ...(n?.authentication?.server.signature.evidence || [])],
         hybridIntent, missing: (n?.handshake?.missing || []).map(t),
     };
 }
+
+// An exception inside another one is not the reported error itself.
+export const transportIssueText = ({ text, relation }, language) => relation ? `${tlsSecurityText(language, relation)}: ${text}` : text;
 
 export function copyTlsSecuritySummary(negotiation, runtime, language) {
     const t = key => tlsSecurityText(language, key);
@@ -303,7 +359,7 @@ export function copyTlsSecuritySummary(negotiation, runtime, language) {
         t('authPath'),
         `--- ${t('flow')} ---`, ...p.flow.map(line),
         ...(Object.values(negotiation?.earlyData || {}).some(fact => fact.status === 'observed') ? [t('earlyScope')] : []),
-        ...(negotiation?.handshake.postHandshakeIssues || []).map(item => `${t('transport')}: ${item.text} [L${item.evidence.startLine}]`),
+        ...(negotiation?.handshake.postHandshakeIssues || []).map(item => `${t('transport')}: ${transportIssueText(item, language)} [L${item.evidence.startLine}]`),
         ...(negotiation?.ignoredExtensions || []).map(item => `${t('diagnostics')}: ${item.extension} · ${item.phase} [L${item.evidence.startLine}]`),
         ...p.guidance.map(item => `${item.text}${item.check ? ` ${t('next')}: ${item.check}` : ''}${item.evidence.length ? ` [${location(item.evidence)}]` : ''}`),
         `--- ${t('runtime')} ---`, ...p.runtimeRows.map(line),

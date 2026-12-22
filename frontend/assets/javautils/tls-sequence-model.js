@@ -11,8 +11,10 @@ export function tlsObservedSequence(interaction) {
     if (interaction.correlationQuality === 'ambiguous-legacy') return [];
     const ambiguous = isTlsCorrelationAmbiguous(interaction);
     const events = [];
-    const closeErrors = new Set((interaction.negotiation?.handshake.postHandshakeIssues || [])
-        .filter(item => item.key === 'socket_close_error').map(item => item.evidence.startLine));
+    // The parser saw the whole record and connection state when it separated
+    // transport from TLS failure. Reuse that decision for the same source line.
+    const decided = new Map((ambiguous ? [] : interaction.failureEvidence || [])
+        .filter(item => item.evidence).map(item => [item.evidence.startLine, item]));
     for (const record of interaction.observedRecords || []) {
         const bodyEnd = record.bodyEnd ?? tlsRecordBodyEnd(interaction.rawLines, record);
         const completed = !ambiguous && Number.isInteger(interaction.handshakeCompletionLine)
@@ -25,6 +27,9 @@ export function tlsObservedSequence(interaction) {
                 tsRaw: record.tsRaw, postHandshake: completed,
             });
         };
+        // One alert record is one event, also when it only follows a transport error.
+        const isAlert = /^(Produced|Consuming|Received|Sent)\s+alert\b/i.test(record.message);
+        const related = isAlert && decided.get(record.sourceStart + record.prefixLength - 1)?.phase === 'post-handshake';
         const match = record.message.match(MESSAGE) || record.message.match(TLS_KEY_EXCHANGE_MESSAGE);
         if (match) {
             const action = match[1].toLowerCase() === 'produced' ? 'Produced' : 'Consumed';
@@ -32,7 +37,7 @@ export function tlsObservedSequence(interaction) {
                 : [match[2], match[3]].filter(Boolean).join(' '), action, 'handshake');
         } else if (/^Handshake (completed|finished)\b/i.test(record.message)) {
             add('Handshake completion', 'Observed', 'handshake');
-        } else if (/^(Produced|Consuming|Received|Sent)\s+alert\b/i.test(record.message)) {
+        } else if (isAlert) {
             const alert = readTlsAlert(record.message, interaction.rawLines, {
                 rawStart: record.rawStart, bodyEnd, tlsVersion: interaction.tlsVersion,
             });
@@ -40,14 +45,13 @@ export function tlsObservedSequence(interaction) {
             const title = alert?.level === 'fatal' ? 'Fatal alert'
                 : alert?.isFailure ? `TLS 1.3 error alert (reported level: ${alert.level || 'not captured'})` : 'Alert';
             add(alert?.description ? `${title}: ${alert.description}` : 'Alert (description not captured)',
-                ({ produced: 'Produced', consuming: 'Consumed', received: 'Received', sent: 'Sent' })[verb], alert?.isFailure ? 'failure' : 'alert');
+                ({ produced: 'Produced', consuming: 'Consumed', received: 'Received', sent: 'Sent' })[verb], related ? 'transport' : alert?.isFailure ? 'failure' : 'alert');
         } else if (record.format === 'legacy' && /^\*\*\*\s/.test(interaction.rawLines[record.rawStart])) {
             add(interaction.rawLines[record.rawStart].replace(/^\*\*\*\s*/, ''), 'Observed', 'handshake');
         }
-        const evidenceAt = (text, offset) => classifyTlsFailureEvidence(text, {
-            sawHandshakeFinished: completed, closing: closeErrors.has(record.sourceStart + offset),
-        });
-        const evidence = evidenceAt(record.message, record.prefixLength - 1);
+        const evidenceAt = (text, offset) => decided.get(record.sourceStart + offset)
+            || classifyTlsFailureEvidence(text, { sawHandshakeFinished: completed });
+        const evidence = isAlert ? null : evidenceAt(record.message, record.prefixLength - 1);
         if (evidence) add(evidence.text, /^Received fatal alert:/i.test(evidence.text) ? 'Received' : /^Sent fatal alert:/i.test(evidence.text) ? 'Sent' : 'Diagnostic', evidence.promotesHandshakeFailure ? 'failure' : evidence.phase === 'post-handshake' ? 'transport' : 'hint');
         if (!TLS_DIAGNOSTIC.test(record.message)) continue;
         // Body diagnostics point to the exact physical source line, even when

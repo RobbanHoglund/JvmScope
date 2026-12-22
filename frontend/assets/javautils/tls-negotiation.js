@@ -1,5 +1,5 @@
-import { isTlsCorrelationAmbiguous } from './tls-core.js';
-import { TLS_DIAGNOSTIC } from './tls-log-records.js';
+import { isTlsCorrelationAmbiguous, isTlsTransportException } from './tls-core.js';
+import { tlsPrimaryThrowable, TLS_DIAGNOSTIC } from './tls-log-records.js';
 import { normalizeTlsVersion, tlsRecordEvidence } from './tls-negotiation-records.js';
 
 // Exact names/aliases only. In particular, obsolete Kyber draft groups
@@ -10,10 +10,14 @@ const groups = new Map([
     ['secp256r1', 'ECDHE P-256', null, ['p-256', 'prime256v1']],
     ['secp384r1', 'ECDHE P-384', null, ['p-384']],
     ['secp521r1', 'ECDHE P-521', null, ['p-521']],
+    // Older curves in the SunJSSE registry. Current JDKs disable most of them.
+    ...['secp256k1', ...['k1', 'r1'].flatMap(kind => ['secp192', 'secp224', 'secp160', 'sect163', 'sect233', 'sect283', 'sect409', 'sect571']
+        .map(curve => curve + kind)), 'secp160r2', 'sect163r2', 'sect193r1', 'sect193r2', 'sect239k1'].map(name => [name, `ECDHE ${name}`]),
     ...[2048, 3072, 4096, 6144, 8192].map(bits => [`ffdhe${bits}`, `FFDHE ${bits}`]),
-    ['X25519MLKEM768', 'X25519', 'ML-KEM-768'],
-    ['SecP256r1MLKEM768', 'ECDHE P-256', 'ML-KEM-768'],
-    ['SecP384r1MLKEM1024', 'ECDHE P-384', 'ML-KEM-1024'],
+    // A JDK without ML-KEM support logs a peer's hybrid offer by IANA code point.
+    ['X25519MLKEM768', 'X25519', 'ML-KEM-768', ['UNDEFINED-NAMED-GROUP(4588)']],
+    ['SecP256r1MLKEM768', 'ECDHE P-256', 'ML-KEM-768', ['UNDEFINED-NAMED-GROUP(4587)']],
+    ['SecP384r1MLKEM1024', 'ECDHE P-384', 'ML-KEM-1024', ['UNDEFINED-NAMED-GROUP(4589)']],
 ].flatMap(([name, classical, postQuantum = null, aliases = []]) => [name, ...aliases].map(alias =>
     [alias.toLowerCase(), Object.freeze({ name, classical, postQuantum, classification: postQuantum ? 'hybrid' : 'classical' })])));
 
@@ -40,24 +44,35 @@ function cipher(value) {
     return { name, encryption: encryption || legacyTraffic[legacy] || null, keyScheduleHash: keyScheduleHash || null };
 }
 
+// Before TLS 1.3 the suite name states the key exchange. This holds for a full
+// handshake only: a resumed session keeps the suite without repeating the exchange.
+function legacyKeyExchange(name) {
+    const exchange = name?.match(/^(?:TLS|SSL)_(.+?)_WITH_/)?.[1];
+    return exchange === 'RSA' ? 'static-rsa' : /^DHE_/.test(exchange) ? 'dhe' : /^ECDHE_/.test(exchange) ? 'ecdhe' : null;
+}
+
 function signature(value) {
     const scheme = value.toLowerCase().replace(/\s*\(0x[0-9a-f]+\)$/, '');
     const types = [
-        [/^rsa_pss_(?:rsae|pss)_sha(?:256|384|512)$/, 'RSA-PSS', 'classical'],
-        [/^rsa_pkcs1_sha(?:1|224|256|384|512)$/, 'RSA PKCS#1', 'classical'],
-        [/^ecdsa_(?:secp256r1_sha256|secp384r1_sha384|secp521r1_sha512|sha1|sha224)$/, 'ECDSA', 'classical'],
+        // TLS scheme names, plus the JCA names (SHA512withRSA) that JDK 8 prints.
+        [/^(?:rsa_pss_(?:rsae|pss)_sha(?:256|384|512)|rsassa-pss)$/, 'RSA-PSS', 'classical'],
+        [/^(?:rsa_pkcs1_sha(?:1|224|256|384|512)|rsa_(?:sha224|md5)|(?:sha(?:1|224|256|384|512)|md5)withrsa)$/, 'RSA PKCS#1', 'classical'],
+        [/^(?:ecdsa_(?:secp256r1_sha256|secp384r1_sha384|secp521r1_sha512|sha1|sha224)|sha(?:1|224|256|384|512)withecdsa)$/, 'ECDSA', 'classical'],
         [/^ed(?:25519|448)$/, 'EdDSA', 'classical'],
-        [/^dsa_sha(?:1|224|256|384|512)$/, 'DSA', 'classical'],
+        [/^(?:dsa_sha(?:1|224|256|384|512)|sha(?:1|224|256|384|512)withdsa)$/, 'DSA', 'classical'],
         [/^mldsa(44|65|87)$/, 'ML-DSA', 'post-quantum'],
         [/^ml_dsa_(44|65|87)$/, 'ML-DSA', 'post-quantum'],
     ];
     const [, family = null, classification = 'unknown'] = types.find(([pattern]) => pattern.test(scheme)) || [];
-    return { scheme, family, classification };
+    // JCA names keep the casing of the log; TLS scheme names are lower case.
+    return { scheme: scheme.includes('with') ? value.trim() : scheme, family, classification };
 }
 
 export function tlsFact(status, value = null, evidence = []) {
     return { status, value, evidence: evidence.filter(Boolean) };
 }
+
+const withBasis = (fact, basis) => ({ ...fact, basis });
 
 export function agreeTlsObservations(observations = [], read = value => value, key = value => JSON.stringify(value)) {
     const items = observations.filter(Boolean);
@@ -90,6 +105,33 @@ const CLOSING = /^(?:duplex close of SSLSocket|close (?:the SSL connection|(?:in
 const HOSTNAME_REJECTED = /No subject alternative (?:DNS name|names? matching IP address)|No name matching|Hostname\s+\S+\s+not verified|No subject alternative names present/i;
 const TRUST_REJECTED = /PKIX path (?:building|validation) failed|unable to find valid certification path|(?:trustAnchors|trust anchors).*(?:non-empty|empty)|No trusted certificate found|Certificate(?:Expired|NotYetValid|Revoked)Exception|Algorithm constraints check failed/i;
 
+// JSSE repeats one socket error: when it handles the exception, in its Fatal
+// record and when it cannot send an alert. Each record also has a header and a
+// throwable. List each cause once, at its first and most specific source line.
+// A suppressed or nested exception with another text is a cause of its own.
+function distinctIssues(items) {
+    const described = new Set(items.filter(item => item.primary).map(item => item.recordLine));
+    const byCause = new Map();
+    for (const { key, text, evidence, recordLine, relation, consequence } of items) {
+        if (consequence || (evidence.startLine === recordLine && described.has(recordLine))) continue;
+        const cause = text.toLowerCase().replace(/^fatal\s*\([^)]*\):\s*/, '').replace(/^[\w.$]+exception:\s*/, '').replace(/ by peer\b.*$/, '').trim();
+        if (!byCause.has(cause)) byCause.set(cause, { key, text, evidence, ...(relation ? { relation } : {}) });
+    }
+    return [...byCause.values()];
+}
+
+// SSLSocket reads application records only on a negotiated connection. The I/O error
+// must come from that read itself: no handshake message is processed or sent above it,
+// and no other TLS socket reads through it.
+function isApplicationRead(throwable) {
+    if (!isTlsTransportException(throwable)) return false;
+    const frames = throwable.frames.flatMap(frame => frame.match(/^(?:java\.base(?:@[^/]+)?\/)?sun\.security\.ssl\.(.+)$/)?.[1] ?? []);
+    const read = frames.indexOf('SSLSocketImpl.readApplicationRecord');
+    const callers = frames.slice(read + 1).filter(frame => !/^SSLSocketImpl\.access\$\d+$/.test(frame));
+    return read >= 0 && callers.length > 0 && callers.every(frame => /^SSLSocketImpl\$AppInputStream\.\w+$/.test(frame))
+        && frames.slice(0, read).every(frame => /^(?:SSLSocketInputRecord\.\w+|SSLTransport\.decode|SSLSocketImpl\.decode)$/.test(frame));
+}
+
 function recordLabel(event, record) {
     return event?.evidence.message || (record.pl.format === 'legacy' ? 'Legacy JSSE diagnostic' : 'JSSE diagnostic');
 }
@@ -114,6 +156,9 @@ function certificateFacts(event) {
         issuer: project(item.issuer),
         publicKey: project(item['subject public key']),
         signature: project(item['signature algorithm']),
+        validFrom: project(item['not before']),
+        validUntil: project(item['not after']),
+        names: project(item.names),
     }));
     return tlsFact(certificates.length || event.empty ? 'observed' : 'unknown',
         { certificates, coverage: event.complete ? 'complete-message' : 'partial-message' }, [event.evidence]);
@@ -150,6 +195,7 @@ export class TlsNegotiation {
     explicitCiphers = [];
     encryptedExtensions = null;
     serverKeyExchange = null;
+    clientKeyExchange = null;
     certificates = {};
     signatures = {};
     finished = [];
@@ -182,7 +228,11 @@ export class TlsNegotiation {
 
         if (kind === 'clienthello') this.clientHellos.push(event);
         if (kind === 'helloretryrequest') this.retry = event;
-        if (kind === 'serverhello') this.serverHello = event;
+        if (kind === 'serverhello') {
+            this.serverHello = event;
+            if (this.differsFromRetry(event.selectedGroups)) interaction.markCorrelationAmbiguous(
+                'The ServerHello selects another group than the HelloRetryRequest asked for. Records may belong to different connections.');
+        }
         if (kind === 'encryptedextensions' && !this.completion) {
             if (this.encryptedExtensions) interaction.markCorrelationAmbiguous('Several EncryptedExtensions messages precede completion in one thread group.');
             else this.encryptedExtensions = event;
@@ -191,6 +241,10 @@ export class TlsNegotiation {
             if (this.serverKeyExchange) interaction.markCorrelationAmbiguous('Several ServerKeyExchange messages precede completion in one thread group.');
             else this.serverKeyExchange = event;
         }
+        if (kind === 'clientkeyexchange' && !this.completion) this.clientKeyExchange ||= event;
+        // A resumed session repeats neither certificates nor the key exchange.
+        if (!this.completion && (['certificate', 'certificaterequest', 'certificateverify', 'serverkeyexchange', 'clientkeyexchange'].includes(kind)
+            || /^(?:Produced|Consuming) ServerHelloDone\b/i.test(msg))) this.fullHandshake = true;
         if (kind === 'changecipherspec' && /^ChangeCipherSpec\.java:/i.test(src || '')) this.cipherChanges[event.action] = event.evidence;
         if (kind === 'finished') this.finished.push({ ...event, caller: src, cipherChange: this.cipherChanges[event.action] });
         if (localRole && !this.roleEvidence && event) this.roleEvidence = event.evidence;
@@ -249,7 +303,7 @@ export class TlsNegotiation {
             }
         }
         if (!this.completion && !interaction.failureReason && !isTlsCorrelationAmbiguous(interaction) && !this.closing) {
-            this.completion = this.confirmCompletion(record, event, localRole);
+            this.completion = this.confirmCompletion(record, event, localRole, bodyEnd);
         }
         this.closing ||= CLOSING.test(msg);
     }
@@ -273,7 +327,26 @@ export class TlsNegotiation {
             legacyCompatibility: selectedVersion.value === 'TLSv1.3' && legacy.value === 'TLSv1.2' };
     }
 
-    confirmCompletion(record, event, localRole) {
+    // Whether a group differs from the one that HelloRetryRequest asked for. Unknown when either is missing.
+    differsFromRetry(observations) {
+        const names = (items = []) => items.map(item => group(item.value).name.toLowerCase());
+        const requested = names(this.retry?.retryGroups), actual = names(observations || []);
+        return requested.length > 0 && actual.length > 0 && !actual.some(name => requested.includes(name));
+    }
+
+    // RFC 8446 section 4.1.2: the client repeats its ClientHello after HelloRetryRequest. Random,
+    // session ID and server name stay the same, and the key share is for the requested group.
+    // Missing fields do not contradict the retry; a different value does.
+    continuesRetry(hello) {
+        const first = this.clientHellos[0];
+        const same = key => {
+            const [before, after] = [first, hello].map(item => item?.[key]?.value.replace(/\s/g, '').toLowerCase());
+            return !before || !after || before === after;
+        };
+        return ['random', 'sessionId', 'sni'].every(same) && !this.differsFromRetry(hello.shares);
+    }
+
+    confirmCompletion(record, event, localRole, bodyEnd) {
         const { msg, src, format } = record.pl;
         if (HANDSHAKE_COMPLETED.test(msg)) return { basis: 'explicit-completion',
             evidence: [tlsRecordEvidence(record, 'Handshake completion')] };
@@ -307,10 +380,20 @@ export class TlsNegotiation {
         }
         // Some SunJSSE captures have no record logging. The pre-TLS 1.3
         // consumer logs Finished after the verify_data check, and only after
-        // processing ChangeCipherSpec. Require that full exchange plus a
-        // later record-processing or normal close entry from the same attempt.
+        // processing ChangeCipherSpec. When the peer's Finished ends the
+        // exchange, the local side is done at that record.
         const validatedFlight = this.finished.every(item => /^Finished\.java:/i.test(item.caller || '')
             && item.hasVerifyBody && item.cipherChange && item.role);
+        if (validatedFlight && last.action === 'consuming' && first.role === localRole && last.role === opposite(localRole)) {
+            return { basis: 'legacy-peer-finished-verified', evidence: [first.cipherChange, first.evidence, last.cipherChange, last.evidence] };
+        }
+        // A local Finished is logged before it is sent. It needs a later record-processing
+        // or normal close entry from the same attempt, or a failed read of application data.
+        const failed = validatedFlight && /^(?:handling exception|Fatal\s*\(UNEXPECTED_MESSAGE\))/i.test(msg)
+            && /^(?:SSLSocketImpl|TransportContext)\.java:/i.test(src || '')
+            ? tlsPrimaryThrowable(record.rawLines, record.prefixLength, bodyEnd) : null;
+        if (isApplicationRead(failed)) return { basis: 'jsse-application-read', evidence: [first.cipherChange, first.evidence,
+            last.cipherChange, last.evidence, tlsRecordEvidence(record, 'JSSE application read', undefined, failed.offset)] };
         const recordProgress = /^keyLimitCountdown:\s*-?\d+\s*$/i.test(msg) && /^SSLCipher\.java:/i.test(src || '');
         const normalClose = /^duplex close of SSLSocket$/i.test(msg) && /^SSLSocketImpl\.java:/i.test(src || '');
         if (validatedFlight && (recordProgress || normalClose)) {
@@ -343,19 +426,48 @@ export class TlsNegotiation {
         const pskOrigin = selectedPsk.status === 'observed' && this.resumed && !this.resumptionRejected
             ? project(this.resumed)
             : tlsFact(['observed', 'inconsistent'].includes(selectedPsk.status) ? 'unknown' : selectedPsk.status, null, selectedPsk.evidence);
+        const failures = interaction.failureEvidence.filter(item => item.promotesHandshakeFailure).map(item => item.evidence);
+        const status = failures.length ? 'failed' : this.completion ? 'completed' : 'incomplete';
+        const beforeTls13 = PRE13.test(protocol.selected.value);
+        const clientId = this.clientHellos.at(-1)?.sessionId;
+        const serverId = this.serverHello?.sessionId;
+        const legacyResume = beforeTls13 && !this.resumptionRejected && status === 'completed' && !this.fullHandshake
+            && /^(?:[0-9a-f]{2}){1,32}$/i.test(clientId?.value) && clientId.value.toLowerCase() === serverId?.value.toLowerCase()
+            && this.finished[0]?.action === (interaction.localEndpointRole === 'server' ? 'produced' : 'consuming');
+        const resumedSession = withBasis(tlsFact('not-applicable', null, [clientId?.evidence, serverId?.evidence]), 'resumed-session');
+        const suiteExchange = beforeTls13 && this.serverHello?.complete
+            && (this.serverKeyExchange || this.clientKeyExchange || this.certificates.server)
+            ? legacyKeyExchange(cipherSuite.value?.name) : null;
+        // The messages name the method that ran. It must be the method of the selected suite.
+        const conflict = suiteExchange && [this.serverKeyExchange, this.clientKeyExchange].some(item => item
+            && (item.exchange ? item.exchange !== suiteExchange : suiteExchange === 'static-rsa' && item === this.serverKeyExchange));
+        const staticRsa = suiteExchange === 'static-rsa' && !this.serverKeyExchange && !conflict;
+        const exchangeEvidence = [...cipherSuite.evidence, (this.serverKeyExchange || this.clientKeyExchange)?.evidence];
+
         let selectedGroup = groupFact([...(this.serverHello?.selectedGroups || []),
-            ...(PRE13.test(protocol.selected.value) ? this.serverKeyExchange?.selectedGroups || [] : [])]);
-        if (pskOnly) selectedGroup = tlsFact('not-applicable', null, selectedPsk.evidence);
+            ...(beforeTls13 ? this.serverKeyExchange?.selectedGroups || [] : [])]);
+        if (pskOnly) selectedGroup = withBasis(tlsFact('not-applicable', null, selectedPsk.evidence), 'psk-only');
+        else if (legacyResume) selectedGroup = resumedSession;
+        else if (selectedGroup.status === 'missing' && staticRsa) {
+            selectedGroup = withBasis(tlsFact('not-applicable', null, exchangeEvidence), 'static-rsa');
+        } else if (selectedGroup.status === 'missing' && suiteExchange === 'dhe' && !conflict) {
+            // SunJSSE prints the DHE prime, not a group name.
+            selectedGroup = withBasis(tlsFact('unknown', null, exchangeEvidence), 'dhe');
+        }
         const groupType = selectedGroup.value?.classification;
-        const keyExchange = selectedGroup.status === 'observed' && (protocol.selected.status === 'inconsistent'
-            || (groupType === 'hybrid' && PRE13.test(protocol.selected.value)))
+        const keyExchange = conflict ? tlsFact('inconsistent', null, [...cipherSuite.evidence, this.serverKeyExchange?.evidence, this.clientKeyExchange?.evidence])
+            : selectedGroup.status === 'observed' && (protocol.selected.status === 'inconsistent'
+            || (groupType === 'hybrid' && beforeTls13))
             ? tlsFact('inconsistent', null, [...selectedGroup.evidence, ...protocol.selected.evidence])
+            : staticRsa && selectedGroup.basis === 'static-rsa' || selectedGroup.basis === 'dhe'
+                || (selectedGroup.status === 'missing' && suiteExchange === 'ecdhe')
+                ? withBasis(tlsFact('observed', 'classical', exchangeEvidence), suiteExchange)
             : selectedGroup.status !== 'observed' ? selectedGroup : tlsFact(groupType === 'unknown' ? 'unknown' : 'observed',
                 groupType === 'unknown' ? null : groupType, selectedGroup.evidence);
 
         const clientHellos = this.clientHellos.map((hello, index) => ({
             flight: index + 1, complete: hello.complete, evidence: [hello.evidence],
-            versions: project(hello.versions, values => values.map(normalizeTlsVersion)),
+            versions: project(hello.versions, values => values.map(value => normalizeTlsVersion(value) ?? value)),
             legacyVersion: project(hello.legacyVersion, normalizeTlsVersion),
             groups: hello.complete && hello.hasGroups === false
                 ? { ...tlsFact('observed', [], [hello.evidence]), basis: 'extension-absent' }
@@ -365,30 +477,22 @@ export class TlsNegotiation {
             pskModes: project(hello.pskModes),
         }));
         const serverSignature = this.signatures.server ? signatureFact(this.signatures.server.signatures)
-            : PRE13.test(protocol.selected.value) ? signatureFact(this.serverKeyExchange?.signatures, 'ServerKeyExchange')
+            : ['resumed-session', 'static-rsa'].includes(selectedGroup.basis) ? { ...selectedGroup }
+            : beforeTls13 ? signatureFact(this.serverKeyExchange?.signatures, 'ServerKeyExchange')
                 : pskOnly || selectedPsk.status === 'observed' ? tlsFact('not-applicable', null, selectedPsk.evidence) : tlsFact('missing');
         const authentication = {
             server: { signature: serverSignature, certificate: certificateFacts(this.certificates.server) },
             client: { signature: signatureFact(this.signatures.client?.signatures), certificate: certificateFacts(this.certificates.client) },
         };
-        const failures = interaction.failureEvidence.filter(item => item.promotesHandshakeFailure).map(item => item.evidence);
-        const postHandshakeIssues = interaction.failureEvidence.filter(item => item.phase === 'post-handshake'
-            && ['connection_reset', 'socket_timeout', 'socket_close_error'].includes(item.key))
-            .map(({ key, text, evidence }) => ({ key, text, evidence }));
+        const postHandshakeIssues = distinctIssues(interaction.failureEvidence.filter(item => item.phase === 'post-handshake'
+            && ['connection_reset', 'socket_timeout', 'socket_close_error'].includes(item.key)));
         const missing = [];
         if (!clientHellos.length) missing.push('client-hello');
         if (this.retry && clientHellos.length < 2) missing.push('retry-client-hello');
         if (!this.serverHello) missing.push('final-server-hello');
         if (!this.completion && !failures.length) missing.push('completion');
-        const status = failures.length ? 'failed' : this.completion ? 'completed' : 'incomplete';
-        const clientId = this.clientHellos.at(-1)?.sessionId;
-        const serverId = this.serverHello?.sessionId;
-        const legacyResume = protocol.selected.value === 'TLSv1.2' && !this.resumptionRejected && status === 'completed'
-            && !this.serverKeyExchange && !this.certificates.server && /^(?:[0-9a-f]{2}){1,32}$/i.test(clientId?.value)
-            && clientId.value.toLowerCase() === serverId?.value.toLowerCase()
-            && this.finished[0]?.action === (interaction.localEndpointRole === 'server' ? 'produced' : 'consuming');
         const mode = pskOrigin.value === 'resumption' ? pskOrigin : legacyResume
-            ? tlsFact('observed', 'resumption', [this.clientHellos.at(-1)?.sessionId?.evidence, this.serverHello?.sessionId?.evidence])
+            ? tlsFact('observed', 'resumption', resumedSession.evidence)
             : selectedPsk.status === 'observed' ? tlsFact('observed', 'psk', selectedPsk.evidence)
                 : this.certificates.server?.certificates?.length ? tlsFact('observed', 'certificate-handshake', [this.certificates.server.evidence]) : tlsFact('missing');
         const accepted = this.encryptedExtensions?.early;
@@ -407,7 +511,11 @@ export class TlsNegotiation {
         if (keyExchange.value === 'hybrid' && clientHellos.some(hello => hello.groups.value?.some(item => item.classification === 'classical'))) {
             guidance.push({ rule: 'classical-alternatives-offered', evidence: clientHellos.flatMap(hello => hello.groups.evidence) });
         }
-        if (knownHybrid && keyExchange.value === 'classical') guidance.push({ rule: 'classical-selected-after-hybrid-offer',
+        // Every hybrid group needs TLS 1.3, so an older selected version already
+        // explains the outcome, whether or not a classical group was captured.
+        if (knownHybrid && beforeTls13 && keyExchange.status !== 'inconsistent') guidance.push({ rule: 'older-version-selected-after-hybrid-offer',
+            evidence: [...clientHellos.flatMap(hello => hello.groups.evidence), ...protocol.selected.evidence] });
+        else if (knownHybrid && keyExchange.value === 'classical') guidance.push({ rule: 'classical-selected-after-hybrid-offer',
             evidence: [...clientHellos.flatMap(hello => hello.groups.evidence), ...keyExchange.evidence] });
         else if (knownHybrid && selectedGroup.status === 'missing') guidance.push({ rule: 'hybrid-offered-no-selection',
             evidence: clientHellos.flatMap(hello => hello.groups.evidence) });

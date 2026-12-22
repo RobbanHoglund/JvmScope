@@ -11,6 +11,11 @@ export function tlsDirectionDisplay(it) {
     return isTlsCorrelationAmbiguous(it) ? 'Direction uncertain' : 'Direction not captured';
 }
 
+// One symbol per direction, seen from the local JVM, everywhere on the page.
+export function tlsDirectionIcon(it) {
+    return { outbound: '↗', inbound: '↙', both: '↔' }[it.direction] || '';
+}
+
 export function tlsMissingFactDisplay(it) {
     return isTlsCorrelationAmbiguous(it) ? 'Not attributable' : 'Not captured';
 }
@@ -43,6 +48,23 @@ export function clientCertDisplay(it) {
 
 export function clientCertificateDetailsText(it) {
     return it.clientCertSubject || (clientCertDisplay(it) === '—' ? 'Not reported' : clientCertDisplay(it));
+}
+
+export function serverCertificateDetailsText(it) {
+    if (isTlsCorrelationAmbiguous(it)) return tlsMissingFactDisplay(it);
+    const authentication = it.negotiation?.authentication?.server;
+    const chain = authentication?.certificate.value?.certificates;
+    if (!chain) return authentication?.signature.basis === 'resumed-session' ? 'Not sent. The session was resumed.' : 'Not captured';
+    // A record that is cut off yields no certificates. That is not an empty chain.
+    if (!chain.length) return authentication.certificate.status === 'observed' ? 'Empty list' : 'Not captured';
+    const value = fact => fact?.value ?? 'Not captured';
+    return chain.map((entry, index) => [
+        chain.length > 1 ? `Certificate ${index + 1} of ${chain.length}` : null,
+        `Subject: ${value(entry.subject)}`,
+        `Issuer: ${value(entry.issuer)}`,
+        `Valid: ${value(entry.validFrom)} – ${value(entry.validUntil)}`,
+        `Subject alternative names: ${entry.names.value ? entry.names.value.join(', ') || 'None' : 'Not captured'}`,
+    ].filter(Boolean).join('\n')).join('\n\n');
 }
 
 export function certificateAuthorityShortName(authority) {

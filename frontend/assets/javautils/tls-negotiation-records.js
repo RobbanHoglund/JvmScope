@@ -4,7 +4,10 @@ import { compactTlsInlineBody, TLS_BODY_TOKEN, TLS_HEX_DUMP_LINE } from './tls-l
 const HANDSHAKE = /^(Produced|Consuming)\s+(?:(client|server)\s+)?(ClientHello|ServerHello|HelloRetryRequest|EncryptedExtensions|CertificateRequest|CertificateVerify|Certificate|ChangeCipherSpec|Finished|NewSessionTicket|KeyUpdate|EndOfEarlyData)\b/i;
 const RETRY_RANDOM = 'cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c';
 const VERSION = /^(?:TLS\s*v?\s*1(?:\.[0-3])?|SSLv3(?:\.0)?)$/i;
-const GROUP_NAME = /^[a-z0-9][a-z0-9_. -]*(?:\(0x[0-9a-f]+\))?$/i;
+// SunJSSE names code points it does not know, such as the GREASE values browsers
+// send, "UNDEFINED-NAMED-GROUP(2570)" and "(D)TLS-10.10" (signed bytes).
+const GROUP_NAME = /^(?!(?:D?TLS|SSL)[ _]?v?[\d.])[a-z0-9][a-z0-9_. -]*(?:\((?:0x[0-9a-f]+|\d+)\))?$/i;
+const OFFERED_VERSION = new RegExp(`${VERSION.source}|^(?:\\(D\\))?TLS--?\\d+\\.-?\\d+$`, 'i');
 
 export function normalizeTlsVersion(value) {
     const text = value?.trim();
@@ -88,6 +91,21 @@ function tokens(text, valid) {
     return values.every(value => valid.test(value)) ? values : null;
 }
 
+// X509 extension text is printed without JSON keys, the same way in every format:
+// one name per line up to the closing bracket. Types without a short label, such as
+// OIDName, Other-Name and directory names, keep the text of the log. Returns null
+// when the extension is cut off, since a partial list must not look complete.
+function subjectNames(lines) {
+    const start = lines.findIndex(line => /^\s*SubjectAlternativeName \[\s*$/.test(line));
+    if (start < 0) return { names: [], offset: 0 };
+    const length = lines.slice(start + 1).findIndex(line => /^\s*\]\s*$/.test(line));
+    const entries = lines.slice(start + 1, start + 1 + length).map(line => line.trim());
+    // A blank line or the start of another extension means that the bracket belongs elsewhere.
+    if (length < 0 || entries.some(line => !line || /\[$|\bObjectId:/.test(line))) return null;
+    const labels = { DNSName: 'DNS', IPAddress: 'IP', RFC822Name: 'Email', URIName: 'URI' };
+    return { offset: start, names: entries.map(line => line.replace(/^(DNSName|IPAddress|RFC822Name|URIName):\s*/, (match, type) => `${labels[type]}: `)) };
+}
+
 function readLegacy(record, name, evidence) {
     const find = pattern => {
         for (const [offset, line] of record.rawLines.entries()) {
@@ -96,29 +114,47 @@ function readLegacy(record, name, evidence) {
         }
         return null;
     };
+    // Printed as decimal bytes: Session ID:  {106, 193, 216}
+    const sessionId = () => {
+        const id = find(/^Session ID:\s*\{\s*(\d{1,3}(?:,\s*\d{1,3})*)\s*\}\s*$/i);
+        const bytes = id?.value.split(',').map(Number);
+        return bytes?.every(byte => byte < 256)
+            ? { ...id, value: bytes.map(byte => byte.toString(16).padStart(2, '0')).join('') } : null;
+    };
     if (name === 'clienthello') {
         const groups = find(/^Extension (?:elliptic_curves|supported_groups),\s*(?:curve names|named groups):\s*\{([^}]+)}\s*$/i);
         const offered = groups && tokens(groups.value, GROUP_NAME);
         return { groups: offered ? { ...groups, value: offered } : null,
-            legacyVersion: find(/^\*\*\* ClientHello,\s*(\S+)/i),
+            legacyVersion: find(/^\*\*\* ClientHello,\s*(\S+)/i), sessionId: sessionId(),
             sni: find(/^Extension server_name,\s*server_name:\s*\[\s*type=host_name\s*\(\d+\),\s*value=([a-z0-9.-]+)\s*\]/i),
             complete: record.rawLines.some(line => /^\*\*\*\s*$/.test(line)) };
     }
     if (name === 'serverhello') return {
         legacyVersions: [find(/^\*\*\* ServerHello,\s*(\S+)/i)].filter(Boolean),
-        cipherSuites: [find(/^Cipher Suite:\s*((?:TLS|SSL)_[a-z0-9_]+)/i)].filter(Boolean), complete: true,
+        cipherSuites: [find(/^Cipher Suite:\s*((?:TLS|SSL)_[a-z0-9_]+)/i)].filter(Boolean), sessionId: sessionId(), complete: true,
     };
     if (name === 'serverkeyexchange') return {
-        selectedGroups: [find(/^\s*(?:Named group|Curve):\s*([a-z0-9_.-]+)\s*$/i)].filter(Boolean),
+        selectedGroups: [find(/^\s*(?:Named group|Curve):\s*([a-z0-9_.-]+)\s*$/i)
+            || find(/^\s*parameters:\s*([a-z0-9]+)\s+[[(]/i)].filter(Boolean),
+        signatures: [find(/^Signature Algorithm\s+([a-z0-9]+)\s*$/i)].filter(Boolean),
+    };
+    if (name === 'certificateverify') return {
+        signatures: [find(/^Signature Algorithm\s+([a-z0-9]+)\s*$/i)].filter(Boolean),
     };
     if (name === 'certificate') {
         let cert = null;
         const certificates = [];
+        const starts = record.rawLines.flatMap((line, offset) => /^chain\s*\[\d+\]\s*=/i.test(line) ? [offset] : []);
         for (const [offset, line] of record.rawLines.entries()) {
-            if (/^chain\s*\[\d+\]\s*=/i.test(line)) {
+            if (starts.includes(offset)) {
                 cert = {};
                 certificates.push(cert);
+                const names = subjectNames(record.rawLines.slice(offset, starts[starts.indexOf(offset) + 1]));
+                if (names?.names.length) cert.names = { value: names.names, evidence: evidence(offset + names.offset, names.names) };
             }
+            const validity = line.match(/^\s*(?:Validity: \[From|To):\s*(.+?)\s*[,\]]\s*$/);
+            if (cert && validity) cert[/From/.test(line) ? 'not before' : 'not after'] ||= {
+                value: validity[1], evidence: evidence(offset, validity[1]) };
             const property = line.match(/^\s*(Subject|Issuer|Signature Algorithm|Subject Public Key(?: Algorithm)?):\s*(.+)$/i);
             const publicKey = line.match(/^\s*Key:\s+(?:Sun\s+)?(RSA|EC|DSA|Ed25519|Ed448) public key\b/i);
             if (cert && publicKey && !cert['subject public key']) {
@@ -148,7 +184,12 @@ export function readTlsHandshakeRecord(record, bodyEnd) {
     const kind = name.toLowerCase();
     const direction = action === 'produced' ? 'local-to-peer' : action === 'consuming' ? 'peer-to-local' : 'local-observation';
     const evidence = (offset, rawValue) => tlsRecordEvidence(record, name, direction, offset, rawValue);
-    const event = { kind, action, role: role || (/^Server Certificate message\b/i.test(message) ? 'server' : null), evidence: evidence() };
+    // JSSE names the method in the message label. "ECDH ServerKeyExchange" belongs to ECDHE,
+    // but "ECDH ClientKeyExchange" to static ECDH.
+    const method = exchange?.[2].match(/^(?:(RSA)|(DH)|(ECDHE?))\s+(Server)?/i);
+    const event = { kind, action, role: role || (/^Server Certificate message\b/i.test(message) ? 'server' : null), evidence: evidence(),
+        ...(method ? { exchange: method[1] ? 'static-rsa' : method[2] ? 'dhe'
+            : method[4] || /^ECDHE$/i.test(method[3]) ? 'ecdhe' : 'static-ecdh' } : {}) };
     if (pl.format === 'legacy') return { ...event, ...readLegacy(record, kind, evidence) };
     if (kind === 'finished') {
         const { root, complete } = readBody(record, bodyEnd);
@@ -158,7 +199,10 @@ export function readTlsHandshakeRecord(record, bodyEnd) {
     if (!['clienthello', 'serverhello', 'helloretryrequest', 'encryptedextensions', 'certificate', 'certificateverify', 'serverkeyexchange'].includes(kind)) return event;
 
     const { root, complete, lines } = readBody(record, bodyEnd);
+    // A client logs a HelloRetryRequest under the ServerHello message label.
+    // Only the body name (and its fixed random value) identifies the retry.
     const body = field(root, kind) || (kind === 'certificate' ? field(root, 'certificates')
+        : kind === 'serverhello' ? field(root, 'helloretryrequest')
         : kind === 'serverkeyexchange' ? root.children?.find(node => /^(?:ecdh |dh )?serverkeyexchange$/.test(node.name)) : null);
     const scalar = node => node?.value ? { value: node.value, evidence: evidence(node.offset, node.value) } : null;
     const list = (node, valid) => {
@@ -166,11 +210,17 @@ export function readTlsHandshakeRecord(record, bodyEnd) {
         return value ? { value, evidence: evidence(node.offset, value) } : null;
     };
     const all = (node, key) => fields(node, key).map(scalar).filter(Boolean);
+    // JSSE prints some selected values as a one-item list: "selected group": [secp256r1].
+    const each = (node, key, valid) => fields(node, key).flatMap(item => {
+        const values = list(item, valid);
+        return values ? values.value.map(value => ({ value, evidence: { ...values.evidence, rawValue: value } })) : [scalar(item)].filter(Boolean);
+    });
     const extensions = kind === 'encryptedextensions' ? body : field(body, 'extensions');
     const groupsExt = field(extensions, 'supported_groups');
     const versionsExt = field(extensions, 'supported_versions');
     const shareExt = field(extensions, 'key_share');
-    const groups = list(field(groupsExt, 'named groups'), GROUP_NAME);
+    // JDK 11, JDK 17 and the JDK 8u TLS 1.3 backport label this list "versions".
+    const groups = list(field(groupsExt, 'named groups') || field(groupsExt, 'versions'), GROUP_NAME);
     const result = { ...event, complete: Boolean(complete && body?.end) };
     if (kind === 'clienthello') {
         const shares = field(shareExt, 'client_shares');
@@ -182,8 +232,9 @@ export function readTlsHandshakeRecord(record, bodyEnd) {
         const sni = sniOffset >= 0 ? sniLines[sniOffset].split('=').at(-1).trim() : null;
         return { ...result, groups, hasGroups: Boolean(groupsExt), shares: entries.length ? entries : shares?.end ? [] : null,
             sharesEvidence: shares ? evidence(shares.offset) : null,
-            versions: list(field(versionsExt, 'versions'), VERSION),
+            versions: list(field(versionsExt, 'versions'), OFFERED_VERSION),
             legacyVersion: scalar(field(body, 'client version')),
+            random: scalar(field(body, 'random')),
             sessionId: scalar(field(body, 'session id')),
             sni: sni ? { value: sni, evidence: evidence(sniNode.offset + sniOffset + 1, sni) } : null,
             pskModes: list(field(field(extensions, 'psk_key_exchange_modes'), 'ke_modes'), /^[a-z0-9_]+$/i),
@@ -191,15 +242,13 @@ export function readTlsHandshakeRecord(record, bodyEnd) {
     }
     if (kind === 'serverhello' || kind === 'helloretryrequest') {
         const random = scalar(field(body, 'random'))?.value.replace(/\s/g, '').toLowerCase();
-        const retry = kind === 'helloretryrequest' || random === RETRY_RANDOM;
+        const retry = [kind, body?.name].includes('helloretryrequest') || random === RETRY_RANDOM;
         if (retry) return { ...result, kind: 'helloretryrequest', evidence: { ...result.evidence, message: 'HelloRetryRequest' },
-            retryGroups: [...all(shareExt, 'selected group'), ...all(shareExt, 'selected_group'), ...all(shareExt, 'selected named group')] };
+            retryGroups: ['selected group', 'selected_group', 'selected named group'].flatMap(key => each(shareExt, key, GROUP_NAME)) };
         const pskExtensions = fields(extensions, 'pre_shared_key');
         return { ...result,
-            selectedVersions: fields(extensions, 'supported_versions').flatMap(node => [...fields(node, 'selected version'), ...fields(node, 'selected_version')].flatMap(value => {
-                const versions = list(value, VERSION);
-                return versions ? versions.value.map(text => ({ value: text, evidence: { ...versions.evidence, rawValue: text } })) : [scalar(value)].filter(Boolean);
-            })),
+            selectedVersions: fields(extensions, 'supported_versions').flatMap(node =>
+                ['selected version', 'selected_version'].flatMap(key => each(node, key, VERSION))),
             legacyVersions: all(body, 'server version'), cipherSuites: all(body, 'cipher suite'),
             selectedGroups: fields(extensions, 'key_share').flatMap(node => fields(node, 'server_share').flatMap(share => all(share, 'named group'))),
             hasKeyShare: fields(extensions, 'key_share').length > 0,
@@ -219,8 +268,14 @@ export function readTlsHandshakeRecord(record, bodyEnd) {
         const list = field(body, 'certificate_list') || body;
         const nodes = [...fields(list, 'certificate'), ...(list?.children || []).filter(node => !node.name)
             .flatMap(node => fields(node, 'certificate'))];
-        const certificates = nodes.map(node => Object.fromEntries(['subject', 'issuer', 'subject public key', 'signature algorithm']
-            .map(key => [key, scalar(field(node, key))])));
+        const certificates = nodes.map(node => {
+            const names = node.end ? subjectNames(lines.slice(node.start[0], node.end[0])) : null;
+            return { ...Object.fromEntries(['subject', 'issuer', 'subject public key', 'signature algorithm', 'not before']
+                .map(key => [key, scalar(field(node, key))])),
+            // SunJSSE prints this key with two spaces.
+            'not after': scalar(field(node, 'not  after') || field(node, 'not after')),
+            names: names ? { value: names.names, evidence: evidence(node.offset + names.offset, names.names) } : null };
+        });
         const empty = list?.value?.toLowerCase() === '<empty list>' || (list?.end && list.open === '[' && !list.children.length);
         return { ...result, certificates, empty: Boolean(empty) };
     }

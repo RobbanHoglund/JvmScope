@@ -60,12 +60,13 @@ const server = ({ tid, group = 'X25519MLKEM768', cipher = 'TLS_AES_256_GCM_SHA38
   ]
 }`, tid);
 const retry = ({ roundTrip = false, tid = '30' } = {}) => payload(
+    // JSSE clients keep the ServerHello message name. The body names the retry.
     roundTrip ? 'Consuming ServerHello handshake message' : 'Consuming HelloRetryRequest handshake message',
-    `"${roundTrip ? 'ServerHello' : 'HelloRetryRequest'}": {
+    `"HelloRetryRequest": {
   "random": "CF21AD74E59A6111BE1D8C021E65B891C2A211167ABB8C5E079E09E2C8A8339C",
   "extensions": [
     "supported_versions (43)": { "selected version": [TLSv1.3] },
-    "key_share (51)": { "selected group": x25519 }
+    "key_share (51)": { "selected group": [x25519] }
   ]
 }`, tid);
 const parsed = (...lines) => analyzeTlsLog(lines.join('\n'), { sourceName: 'capture.log' });

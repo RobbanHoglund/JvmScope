@@ -61,6 +61,25 @@ export function tlsRecordBodyEnd(lines, { format, message, prefixLength, rawStar
     return rawEnd;
 }
 
+// The exception that a record reports, with its own stack. Text after the message
+// body, suppressed exceptions and nested causes describe something else.
+export function tlsPrimaryThrowable(rawLines, bodyStart, bodyEnd) {
+    let offset = bodyStart;
+    while (offset < bodyEnd && /^\s*(?:["{[]|$)/.test(rawLines[offset])) offset++;
+    if (offset >= bodyEnd) return null;
+    // JSSE's closing brace follows the last line of the exception, also when it has no stack.
+    const alone = rawLines.slice(offset + 1, bodyEnd).every(line => /^[\s})]*$/.test(line));
+    const match = (alone ? rawLines[offset].replace(/\}\s*$/, '') : rawLines[offset]).match(/^\s*([\w.$]+)(?::\s*(.*?))?\s*$/);
+    if (!match) return null;
+    const frames = [];
+    for (let index = offset + 1; index < bodyEnd; index++) {
+        const frame = rawLines[index].match(/^\s*at\s+([^\s(]+)\(/)?.[1];
+        if (!frame) break;
+        frames.push(frame);
+    }
+    return { type: match[1], message: match[2] || '', offset, frames };
+}
+
 export function parseTsUtcMillis(raw) {
     const match = String(raw).match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})\.(\d{3}) (.+)$/);
     if (!match) return -1;
@@ -70,9 +89,16 @@ export function parseTsUtcMillis(raw) {
     const date = new Date(Date.UTC(+year, +month - 1, +day, +hour, +minute, +second, +ms));
     if (date.getUTCFullYear() !== +year || date.getUTCMonth() !== +month - 1 || date.getUTCDate() !== +day
         || date.getUTCHours() !== +hour || date.getUTCMinutes() !== +minute || date.getUTCSeconds() !== +second) return -1;
-    const zones = { UTC: '+00:00', GMT: '+00:00', CET: '+01:00', CEST: '+02:00', EST: '-05:00', EDT: '-04:00', CST: '-06:00', CDT: '-05:00', MST: '-07:00', MDT: '-06:00', PST: '-08:00', PDT: '-07:00', JST: '+09:00' };
-    // Ambiguous abbreviations (e.g. CST) must not be assigned a guessed offset.
-    const offset = zone === 'CST' ? null : (zones[zone] || zone.match(/^(?:GMT|UTC)?([+-]\d{2}:?\d{2})$/)?.[1]);
+    // Ambiguous abbreviations must not be assigned a guessed offset. Java prints CST and
+    // IST for several major zones, JDK 21 also BST (London, Bougainville) and EET (Cairo,
+    // Amman), so they are absent. PST is also Manila. US Pacific time prints PDT from April
+    // to October. CDT is kept for US Central time, though Havana prints it one hour ahead.
+    if (zone === 'PST' && +month >= 4 && +month <= 10) return -1;
+    const zones = { UTC: '+00:00', GMT: '+00:00', WET: '+00:00', WEST: '+01:00', CET: '+01:00', CEST: '+02:00',
+        EEST: '+03:00', MSK: '+03:00', EST: '-05:00', EDT: '-04:00', CDT: '-05:00', MST: '-07:00', MDT: '-06:00',
+        PST: '-08:00', PDT: '-07:00', JST: '+09:00', KST: '+09:00', SGT: '+08:00', HKT: '+08:00', AEST: '+10:00', AEDT: '+11:00',
+        NZST: '+12:00', NZDT: '+13:00' };
+    const offset = zones[zone] || zone.match(/^(?:GMT|UTC)?([+-]\d{2}:?\d{2})$/)?.[1];
     if (!offset) return -1;
     const value = Date.parse(`${year}-${month}-${day}T${hour}:${minute}:${second}.${ms}${offset}`);
     return Number.isFinite(value) ? value : -1;
@@ -151,6 +177,8 @@ export function readTlsRecords(input) {
         } else if (/^\*\*\* CertificateRequest/.test(line)) {
             sawCertificateRequest = true;
             message = 'CertificateRequest handshake message';
+        } else if (/^\*\*\* CertificateVerify\s*$/.test(line)) {
+            message = `${role === 'server' ? 'Consuming' : 'Produced'} CertificateVerify handshake message`;
         } else if (/^\*\*\* (?:ECDH|DH) ServerKeyExchange\b/i.test(line)) {
             message = `${role === 'server' ? 'Produced' : 'Consuming'} ${line.slice(4).trim()} handshake message`;
         } else if (/^\*\*\* Certificate chain/.test(line)) {

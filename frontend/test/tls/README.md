@@ -40,6 +40,10 @@ warning, preserved timeout messages, and neutral certificate-selection hints in
 copied summaries. The real Java 17 timeout/recovery fixture and its provenance are
 in `fixtures/review/`; it supplements the existing runtime matrix.
 
+`jsse-variants.test.js` uses further real captures from the same folder:
+HelloRetryRequest on both sides, connection resets after completion, TLS 1.2 with
+RSA key transport and DHE, and a Chromium ClientHello read by a JDK 21 server.
+
 A socket timeout is a nonterminal observation. A compatible Finished exchange
 and subsequent completion evidence can establish local success. An explicit
 fatal alert still establishes failure. A new
