@@ -103,6 +103,10 @@ test('TLS filter menus and the diagnosis stay reachable in narrow editor panes',
         expect((await diagnosis.boundingBox()).width, `diagnosis at ${width}`).toBeGreaterThan(110);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `page overflow at ${width}`).toBeLessThanOrEqual(1);
     }
+    // The start and end remain on the timeline. Fonts are wider on other platforms, so text needs spare room.
+    await expect(page.locator('#tlsTimelineAxis span:visible')).toHaveCount(2);
+    await page.addStyleTag({ content: '* { letter-spacing: 1.5px !important; }' });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 'page overflow with wide text').toBeLessThanOrEqual(1);
 });
 
 test('TLS language choice keeps the opened source line of a metadata-only capture', async ({ page }) => {

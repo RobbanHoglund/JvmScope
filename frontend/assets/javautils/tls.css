@@ -651,6 +651,10 @@ body.tls-page.tls-investigating { height: calc(100dvh - 28px); margin-bottom: 14
 .tls-page #tlsTable th { font-size: 13px; }
 .tls-page .tls-evidence-link { font-size: 12px; }
 .tls-page .tls-timeline-axis { font-size: 13px; }
+/* Three full timestamps do not fit a phone. The middle one is only the midpoint. */
+@media (max-width: 480px) {
+  .tls-page .tls-timeline-axis span:nth-child(2) { display: none; }
+}
 
 /* Keep a single unfiltered overview; counts beside the table describe only a
    narrower selection or its page. The collapsed timeline retains its context. */
