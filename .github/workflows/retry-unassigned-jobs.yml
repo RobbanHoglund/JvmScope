@@ -4,7 +4,7 @@ name: Retry jobs without a runner
 # run then, so the result says nothing about the code. Other failures stay red.
 on:
   workflow_run:
-    workflows: [VS Code extension checks, Codex plugin checks]
+    workflows: [VS Code extension checks]
     types: [completed]
 
 permissions: {}
@@ -27,7 +27,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-          WORKFLOW: ${{ github.event.workflow_run.name }}
           EVENT: ${{ github.event.workflow_run.event }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           HEAD_REF: ${{ github.event.workflow_run.head_branch }}
@@ -60,9 +59,9 @@ jobs:
               fi
             done
 
-            # Rerunning an old commit would cancel the checks of a newer one. VS Code
-            # runs on main are independent, so a pending release keeps trying.
-            if [[ "$WORKFLOW" != 'VS Code extension checks' || "$EVENT" == pull_request ]]; then
+            # Rerunning an old pull request commit would cancel the checks of a newer
+            # one. Runs on main are independent, so a pending release keeps trying.
+            if [[ "$EVENT" == pull_request ]]; then
               latest=$(gh api "repos/$HEAD_REPO/git/ref/heads/$HEAD_REF" --jq .object.sha) || latest=
               if [[ "$latest" != "$HEAD_SHA" ]]; then
                 echo 'The branch has moved or is gone.'
