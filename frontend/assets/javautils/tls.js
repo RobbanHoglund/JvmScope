@@ -13,15 +13,15 @@ import { createTlsAnalysisClient } from './tls-analysis-client.js';
 import { clientCertDisplay, clientCertificateDetailsText, certificateAuthoritiesDisplay, certificateAuthoritiesTooltip,
     certificateAuthoritiesDetailsText, certificateAuthoritiesTooltipBody, clientCertTooltipBody, cipherTooltipBody,
     peerHostTooltipBody, sniTooltipBody, tlsOutcomeDisplay, tlsDirectionDisplay, tlsMissingFactDisplay,
-    tlsUncertaintyExplanation } from './tls-view-model.js';
+    tlsUncertaintyExplanation, tlsDirectionIcon, serverCertificateDetailsText } from './tls-view-model.js';
 import { explainIssueText } from './tls-explanations.js';
 import { renderTlsExplanation } from './tls-explanation-view.js';
 import { createLatestInputRequestGate } from './tda/input-request.js';
 import { createTlsFilters, selectTlsEntries, facetKey, interactionTime, failureLabel } from './tls-analysis-model.js';
 import { createTlsAnalysisView } from './tls-analysis-view.js';
 import { createTlsInspector } from './tls-inspector-view.js';
-import { copyTlsSecuritySummary, tlsSecurityText } from './tls-security-copy.js';
-import { renderTlsRuntimeOnly, toggleTlsEvidence } from './tls-security-view.js';
+import { copyTlsSecuritySummary, tlsGroupSummary, tlsSecurityText } from './tls-security-copy.js';
+import { renderTlsRuntimeOnly, replaceTlsSecurity, toggleTlsEvidence } from './tls-security-view.js';
 import { bindTlsWorkspace } from './tls-workspace.js';
 import { tlsDiagnosis, tlsObservedSequence, reconcileTlsSelection } from './tls-sequence-model.js';
 
@@ -109,6 +109,10 @@ const inspector = createTlsInspector({ root: document.getElementById('tlsInspect
     readSourceLine,
     hasSource: () => isVsCode() && Boolean(lastLoadedSourceId),
     onSource: line => openSourceLocation({ sourceId: lastLoadedSourceId, startLine: line, endLine: line }) });
+runtimeOnly.addEventListener('change', event => {
+    if (!event.target.matches('[data-security-language]') || !captureRuntime) return;
+    replaceTlsSecurity(runtimeOnly, renderTlsRuntimeOnly(captureRuntime, inspector.setSecurityLanguage(event.target.value)));
+});
 const filters = createTlsFilters();
 const workspaceLayout = bindTlsWorkspace(document.getElementById('tlsWorkspace'), document.getElementById('tlsWorkspaceDivider'));
 const analysisView = createTlsAnalysisView({ filters, onChange: () => {
@@ -182,7 +186,7 @@ function badgeOutcome(it) {
 
 function badgeDirection(it) {
     const dir = it.direction;
-    const icon = dir === 'outbound' ? '↗' : dir === 'inbound' ? '↘' : dir === 'both' ? '↔' : '?';
+    const icon = tlsDirectionIcon(it) || '?';
     const detail = dir === 'unknown' ? tlsUncertaintyExplanation(it)
         || 'No attributable ClientHello was captured; inbound or outbound direction cannot be established.' : '';
     return `<span class="pill tls-direction-badge" title="${escapeHtml(detail)}">${icon} ${escapeHtml(tlsDirectionDisplay(it))}</span>`;
@@ -403,12 +407,8 @@ function renderTable(items) {
         const tls = it.tlsVersion || missingFact;
         const cipher = it.cipherSuite || missingFact;
         const negotiation = it.negotiation;
-        const group = negotiation?.selectedGroup?.value;
-        const keyExchange = negotiation?.keyExchange;
         const coverage = tlsSecurityText('en', negotiation?.handshake.status || 'incomplete');
-        const groupSummary = group ? `${group.name} · ${keyExchange?.value || 'unclassified'}`
-            : negotiation?.selectedGroup?.status === 'not-applicable' ? 'PSK without key share'
-                : negotiation?.selectedGroup?.status === 'inconsistent' ? 'Conflicting group evidence' : '';
+        const groupSummary = tlsGroupSummary(negotiation);
         const groupTooltip = `${groupSummary || 'Group not captured'} · ${coverage}`;
 
         const warn = it.warnCount || 0;
@@ -434,7 +434,7 @@ function renderTable(items) {
 		  <td>${badgeOutcome(it)}</td>
 		  <td>${badgeDirection(it)}</td>
                 <td class="mono-small" title="${escapeHtml(it.tidDisplay || '—')}">${escapeHtml(it.tidDisplay || '—')}</td>
-              <td class="cell-host cell-truncate" data-tooltip-title="Peer host" data-tooltip-body="${escapeAttr(peerHostTooltipBody(it))}"><button class="tls-name-filter" type="button" data-name-field="hosts" data-name-key="${escapeAttr(facetKey(it.peerHost))}" aria-label="Filter host: ${escapeAttr(peerHost)}">${escapeHtml(peerHost)}</button>${UI.table.classList.contains('tls-investigation-columns') ? `<span class="tls-row-context" title="${escapeAttr(tlsDirectionDisplay(it))} · ${escapeAttr(tls)}">${escapeHtml(start)} ${it.direction === 'outbound' ? '↗' : it.direction === 'inbound' ? '↙' : ''}</span>` : ''}</td>
+              <td class="cell-host cell-truncate" data-tooltip-title="Peer host" data-tooltip-body="${escapeAttr(peerHostTooltipBody(it))}"><button class="tls-name-filter" type="button" data-name-field="hosts" data-name-key="${escapeAttr(facetKey(it.peerHost))}" aria-label="Filter host: ${escapeAttr(peerHost)}">${escapeHtml(peerHost)}</button>${UI.table.classList.contains('tls-investigation-columns') ? `<span class="tls-row-context" title="${escapeAttr(tlsDirectionDisplay(it))} · ${escapeAttr(tls)}">${escapeHtml(start)} ${tlsDirectionIcon(it)}</span>` : ''}</td>
               <td class="cell-host cell-truncate" data-tooltip-title="Server Name Indication" data-tooltip-body="${escapeAttr(sniTooltipBody(it))}"><button class="tls-name-filter" type="button" data-name-field="snis" data-name-key="${escapeAttr(facetKey(it.sni))}" aria-label="Filter SNI: ${escapeAttr(sni)}">${diagnosticCellHtml(sni)}</button></td>
 		  <td class="mono-small">${escapeHtml(tls)}</td>
               <td class="mono-small cell-cert" data-tooltip-title="Certificate authorities requested by server" data-tooltip-body="${escapeAttr(certificateAuthoritiesTooltipBody(it))}">
@@ -453,12 +453,12 @@ function renderTable(items) {
 		    <button class="btn btn-sm details-btn" data-action="details" data-id="${it.id}" type="button">Details</button>
 
 		    ${(it.outcome === 'failure')
-                        ? `<button class="btn btn-sm explain-btn details-explain-icon" type="button" aria-label="Explain issues" data-issue="${escapeAttr(it.failureReason || it.outcomeReason || '')}" data-tooltip-title="Explain issues" data-tooltip-body="Open a diagnostic explanation for this failed TLS interaction.">?</button>`
+                        ? `<button class="btn btn-sm explain-btn details-explain-icon" type="button" aria-label="Explain issues" data-issue="${escapeAttr(it.failureReason || '')}" data-tooltip-title="Explain issues" data-tooltip-body="Open a diagnostic explanation for this failed TLS interaction.">?</button>`
                         : `<button class="btn btn-sm explain-btn details-explain-icon" type="button" aria-label="Explain issues" disabled data-tooltip-title="Explain issues" data-tooltip-body="Only available for failed interactions.">?</button>`
             }
 		  </div>
 		</td>
-        <td class="tls-diagnosis-cell" title="${escapeAttr(it.failureReason || it.outcomeDetail || tlsDiagnosis(it))}"><strong>${escapeHtml(tlsDiagnosis(it))}</strong><span${groupSummary ? ` class="tls-row-security" title="${escapeAttr(groupTooltip)}"` : ''}>${escapeHtml(groupSummary || (last ? `${last.action} · ${last.title}` : 'No handshake messages captured'))}</span></td>
+        <td class="tls-diagnosis-cell" title="${escapeAttr(it.failureReason || it.outcomeDetail || tlsDiagnosis(it))}"><strong>${escapeHtml(tlsDiagnosis(it))}</strong><span${groupSummary ? ` class="tls-row-security" title="${escapeAttr(groupTooltip)}"` : ''}>${escapeHtml(groupSummary || (last ? `${last.action} · ${last.title}` : 'No handshake messages captured'))}</span>${it.outcome === 'success' && it.outcomeDetail ? '<span class="tls-row-later">Interrupted after completion</span>' : ''}</td>
       </tr>
     `;
     });
@@ -475,6 +475,8 @@ function renderTable(items) {
     UI.emptyState.classList.toggle('hidden', items.length > 0);
     UI.emptyState.innerHTML = allInteractions.length
         ? '<p>No interactions match your filters</p><span>Adjust the filters or search to show more interactions.</span>'
+        : captureRuntime?.hasMetadata
+            ? '<p>Java metadata only</p><span>No TLS handshake was captured. Add output from javax.net.debug=ssl,handshake to inspect connections.</span>'
         : parsedAt !== null
             ? '<p>No TLS interactions detected</p><span>Check the capture format in Help or try the full sample.</span>'
             : '<p>Load a TLS log to begin</p><span>Choose a file, drop it here, or try the full sample.</span>';
@@ -486,7 +488,8 @@ function renderMeta(allItems) {
     const warnTotal = allItems.reduce((sum, x) => sum + (x.warnCount || 0), 0);
     document.getElementById('tlsHighlightCount').textContent = total ? `(${warnTotal})` : '';
     if (!total) {
-        UI.statsSummary.textContent = lastLoadedText.trim()
+        UI.statsSummary.textContent = captureRuntime?.hasMetadata ? 'Java metadata only. No TLS interactions captured.'
+            : lastLoadedText.trim()
             ? 'No interactions detected. Is this a JSSE debug log (javax.net.ssl|...)?'
             : 'No data loaded.';
         UI.lastUpdated.textContent = '';
@@ -673,6 +676,8 @@ function openModalForInteraction(id) {
           <dt>Certificate authorities</dt>
 		  <dd class="mono"><pre class="body-pre" style="margin:0; white-space:pre-wrap;">${escapeHtml(certificateAuthoritiesDetails)}</pre></dd>
           <dt>Cipher</dt><dd class="mono">${escapeHtml(it.cipherSuite || tlsMissingFactDisplay(it))}</dd>
+          <dt>Server certificate</dt>
+          <dd class="mono"><pre class="body-pre" style="margin:0; white-space:pre-wrap;">${escapeHtml(serverCertificateDetailsText(it))}</pre></dd>
 		  <dt>Client cert</dt>
 		  <dd class="mono">${escapeHtml(clientCertificateDetailsText(it))}</dd>
         </dl>
@@ -738,7 +743,7 @@ function buildSummaryText(it) {
     out += '=== TLS Interaction Summary ===\n';
     out += 'Analyzer: JvmScope · Java TLS Log Analyzer\n';
     out += `Outcome: ${String(it.outcome).toUpperCase()}\n`;
-    const uncertainty = tlsUncertaintyExplanation(it);
+    const uncertainty = tlsUncertaintyExplanation(it) || (it.outcome === 'success' ? it.outcomeDetail : '');
     if (uncertainty) out += `Outcome explanation: ${uncertainty}\n`;
     out += `Start: ${it.startTsRaw || 'unknown'}\n`;
     out += `End:   ${it.endTsRaw || 'unknown'}\n`;
@@ -904,6 +909,8 @@ bindAnalyzerDropZones(files => {
 UI.fileInput.addEventListener('change', async () => {
     const f = UI.fileInput.files && UI.fileInput.files[0];
     if (!f) return;
+    // Choosing the same path again, for example after the log has grown, must fire a new change event.
+    UI.fileInput.value = '';
     await loadFile(f);
 });
 
@@ -996,7 +1003,7 @@ UI.clearBtn.addEventListener('click', () => {
     updateDirectionFilterButtons();
     hideError();
     renderTable([]);
-    renderMeta([], []);
+    renderMeta([]);
     analysisView.render();
     renderAnalyzerStart(false);
 });
@@ -1099,7 +1106,8 @@ async function loadText(text, name, requestId = beginInputRequest(), exampleAnal
         filters.hosts = []; filters.snis = []; filters.failures = [];
         filters.range = null; filters.timeMode = 'all';
         analysisView.setData(analysisEntries);
-        if (analysis.warnings.length) showError(analysis.warnings.join(' '));
+        // A file with only Java metadata was read as intended. Its panel explains what is missing.
+        if (analysis.warnings.length && runtimeOnly.hidden) showError(analysis.warnings.join(' '));
 
         // default sort: most recent first by startTs
         sortState = { key: 'startTs', dir: 'desc' };

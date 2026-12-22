@@ -42,8 +42,8 @@ export function prepareTlsAnalysis(interactions) {
         host: facetKey(interaction.peerHost),
         sni: facetKey(interaction.sni),
         failure: interaction.outcome === 'failure'
-            ? explainIssueText(interaction.failureReason || interaction.outcomeReason)?.key ?? 'other' : null,
-        search: [interaction.outcome, interaction.direction, interaction.dir, interaction.tidDisplay,
+            ? explainIssueText(interaction.failureReason)?.key ?? 'other' : null,
+        search: [interaction.outcome, interaction.direction, interaction.tidDisplay,
             interaction.peerHost, interaction.sni, interaction.tlsVersion, interaction.cipherSuite,
             interaction.negotiation?.selectedGroup?.value?.name, interaction.negotiation?.keyExchange?.value,
             interaction.failureReason, interaction.startTsRaw, interaction.endTsRaw,
@@ -67,7 +67,7 @@ export function selectTlsEntries(entries, filters, omit = []) {
         if (!ignored.has('outcome') && filters.outcome !== 'all' && item.outcome !== filters.outcome) return false;
         if (!ignored.has('warnings') && filters.warnings && !(item.warnCount > 0)) return false;
         if (!ignored.has('direction') && filters.direction !== 'all'
-            && String(item.direction || item.dir || '').toLowerCase() !== filters.direction) return false;
+            && String(item.direction || '').toLowerCase() !== filters.direction) return false;
         if (!ignored.has('hosts') && filters.hosts.length && !filters.hosts.includes(entry.host)) return false;
         if (!ignored.has('snis') && filters.snis.length && !filters.snis.includes(entry.sni)) return false;
         if (!ignored.has('failures') && filters.failures.length && !filters.failures.includes(entry.failure)) return false;

@@ -999,7 +999,7 @@ export const TLS_ISSUE_CATALOG = [
     },
     {
         "id": "ip-address-mismatch",
-        "matchKey": "SSLHandshakeException: (certificate_unknown) No subject alternative names matching IP address",
+        "matchKey": "No subject alternative names matching IP address",
         "sections": [
             {
                 "id": "meaning",

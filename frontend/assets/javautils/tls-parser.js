@@ -4,13 +4,14 @@ import {
     deriveTlsDirection,
     resolveTlsPeerHost,
     summarizeTlsTransportFailure,
+    tlsFatalAlert,
     TLS_FAILURE_HIGHLIGHT,
     TLS_KEY_EXCHANGE_MESSAGE,
     MISSING_SERVER_CERTIFICATE_DIAGNOSTIC,
     readTlsAlert,
     isTlsCorrelationAmbiguous,
 } from './tls-core.js';
-import { readTlsRecords, tlsRecordBodyEnd, TLS_DIAGNOSTIC } from './tls-log-records.js';
+import { readTlsRecords, tlsPrimaryThrowable, tlsRecordBodyEnd, TLS_DIAGNOSTIC } from './tls-log-records.js';
 import { readTlsHandshakeRecord, tlsRecordEvidence } from './tls-negotiation-records.js';
 import { TlsNegotiation } from './tls-negotiation.js';
 import { readTlsRuntime } from './tls-runtime.js';
@@ -32,18 +33,20 @@ const CERT_SUBJECT_VALUE =
 const CERT_MESSAGE_END =
     /^\s*\)\s*$/;
 	
-function captureFailureReason(interaction, text, source, closing) {
-    if (!text) return;
-    const evidence = classifyTlsFailureEvidence(text, {
-        sawHandshakeFinished: interaction.sawHandshakeFinished,
-        closing,
-    });
-    if (!evidence) return;
+// JSSE's cleanup after a socket error. An alert among these records belongs to that error.
+const TRANSPORT_FOLLOW_UP = /^(?:Fatal: failed to send fatal alert|WRITE: \S+ alert\(|Raw write\b|Invalidated session|close the (?:underlying socket|SSL connection))/i;
 
+function captureFailureReason(interaction, text, source, { closing, throwable, transportAlert, ...origin }) {
+    if (!text) return null;
     interaction.failureEvidence ||= [];
-    interaction.failureEvidence.push({ ...evidence, evidence: source });
+    const evidence = classifyTlsFailureEvidence(text, {
+        sawHandshakeFinished: interaction.sawHandshakeFinished, closing, throwable, transportAlert,
+    });
+    if (!evidence) return null;
 
-    if (!evidence.promotesHandshakeFailure) return;
+    interaction.failureEvidence.push({ ...evidence, evidence: source, ...origin });
+
+    if (!evidence.promotesHandshakeFailure) return evidence;
 
     if (
         interaction.failureReasonPriority == null ||
@@ -52,6 +55,7 @@ function captureFailureReason(interaction, text, source, closing) {
         interaction.failureReason = evidence.text;
         interaction.failureReasonPriority = evidence.priority;
     }
+    return evidence;
 }
 
 class Interaction {
@@ -78,6 +82,7 @@ class Interaction {
         this.cipherSuite = null;
         this.sni = null;
         this.peerHost = null;
+        this._transportAlert = null;
         this.failureReason = null;
 		this.failureReasonPriority = -1;
 		this.failureEvidence = [];
@@ -454,10 +459,6 @@ class Interaction {
             } else this.localEndpointRole = localRole;
         }
         if (kind === 'clienthello') {
-            const first = this.#negotiation.clientHellos[0];
-            if (first?.sessionId && event.sessionId && first.sessionId.value.toLowerCase() !== event.sessionId.value.toLowerCase()) {
-                this.markCorrelationAmbiguous('The ClientHello after HelloRetryRequest changed the legacy session ID.');
-            }
             this.sawClientHello = true;
             this.initiatedByLocal ||= action === 'produced';
             this.initiatedByPeer ||= action === 'consuming';
@@ -485,15 +486,30 @@ class Interaction {
             this.tlsVersion = this.#negotiation.protocol().selected.value;
         }
         this.sawHandshakeFinished = Boolean(this.#negotiation.completion);
-        const captureDiagnostic = (text, offset, message = 'JSSE diagnostic', direction) =>
-            captureFailureReason(this, text, tlsRecordEvidence(record, message, direction, offset), this.#negotiation.closing);
-        captureDiagnostic(pl.msg, record.prefixLength - 1);
+        const recordLine = record.sourceStart + record.prefixLength - 1;
+        const throwable = this._failureDetails ? tlsPrimaryThrowable(rawLines, record.prefixLength, bodyEnd) : null;
+        const captureDiagnostic = (text, offset, { message = 'JSSE diagnostic', direction, ...details } = {}) =>
+            captureFailureReason(this, text, tlsRecordEvidence(record, message, direction, offset),
+                { closing: this.#negotiation.closing, transportAlert: this._transportAlert, recordLine, ...details });
+        const header = captureDiagnostic(pl.msg, record.prefixLength - 1, { throwable });
         if (this._failureDetails) {
-            for (let offset = record.prefixLength; offset < bodyEnd; offset++) captureDiagnostic(rawLines[offset], offset);
+            for (let offset = record.prefixLength; offset < bodyEnd; offset++) {
+                const nested = rawLines[offset].match(/^\s*(Suppressed|Caused by):/)?.[1].toLowerCase();
+                captureDiagnostic(rawLines[offset], offset, { ...(offset === throwable?.offset ? { primary: true } : {}),
+                    ...(nested ? { relation: nested === 'suppressed' ? 'suppressed' : 'cause' } : {}) });
+            }
         }
         const alert = readTlsAlert(pl.msg, rawLines, { tlsVersion: this.tlsVersion, bodyEnd });
-        if (alert?.reason) captureDiagnostic(alert.reason, record.prefixLength - 1, 'Alert',
-            ['Consumed', 'Received'].includes(alert.action) ? 'peer-to-local' : 'local-to-peer');
+        const sent = alert?.reason && captureDiagnostic(alert.reason, record.prefixLength - 1, { message: 'Alert',
+            direction: ['Consumed', 'Received'].includes(alert.action) ? 'peer-to-local' : 'local-to-peer' });
+        // The alert JSSE sends for a socket error follows directly. Any other record ends the relation.
+        if (header?.phase === 'post-handshake' && !header.consequence) {
+            this._transportAlert = tlsFatalAlert(pl.msg) ?? (/\bhandling exception: /i.test(pl.msg) ? 'unexpected_message' : null);
+        } else if (!(header ?? sent)?.consequence && !TRANSPORT_FOLLOW_UP.test(pl.msg)) this._transportAlert = null;
+    }
+
+    continuesRetry(clientHello) {
+        return this.helloRetryPending && this.#negotiation.continuesRetry(clientHello);
     }
 
     markCorrelationAmbiguous(reason, quality = this._legacyRecord ? 'ambiguous-legacy' : 'ambiguous-thread') {
@@ -527,6 +543,16 @@ class Interaction {
             } else if (this.sawClientHello && !this.failureReason) {
                 this.outcomeDetail =
                     'Handshake started, but no final success or failure was captured in the available log lines.';
+            }
+        }
+
+        if (this.outcome === 'success' && this.negotiation.handshake.postHandshakeIssues.some(issue => issue.key === 'connection_reset')) {
+            this.outcomeDetail = 'The connection was interrupted after the local handshake completed.';
+            // A TLS 1.3 client completes before the server has checked its Finished
+            // message and certificate. A session ticket or key update shows acceptance.
+            if (this.tlsVersion === 'TLSv1.3' && this.localEndpointRole === 'client' && !this.observedRecords.some(record =>
+                record.action === 'consuming' && ['newsessionticket', 'keyupdate'].includes(record.handshakeKind))) {
+                this.outcomeDetail += ' No later handshake message from the server was captured. In TLS 1.3 the server can still reject the handshake at this point, for example because of the client certificate. Check the server log.';
             }
         }
 
@@ -612,7 +638,7 @@ export function splitIntoInteractionsFromLines(lines, { sourceId = 'source:0', s
         let boundaryWarning = null;
         let isolatedPredecessor = null;
         if (clientHello && current?.hasAnyContent()) {
-            if (current.sawClientHello && current.helloRetryPending && !current.sawHandshakeFinished && !current.failureReason) current.helloRetryPending = false;
+            if (current.sawClientHello && current.continuesRetry(event) && !current.sawHandshakeFinished && !current.failureReason) current.helloRetryPending = false;
             else {
                 reconcileOrphan(current);
                 // A JVM thread is not a connection ID. A new ClientHello cannot
@@ -656,6 +682,8 @@ export function splitIntoInteractionsFromLines(lines, { sourceId = 'source:0', s
         current.observe(record, event, bodyEnd);
     }
     for (const key of currentByThread.keys()) finish(key);
+    // Groups finish in a different order than they start. Number them by first record.
+    result.sort((left, right) => left.observedRecords[0].sourceStart - right.observedRecords[0].sourceStart);
     result.forEach((interaction, index) => {
         interaction.id = index + 1;
         interaction.finalizeSummary({ sourceId, sourceName });

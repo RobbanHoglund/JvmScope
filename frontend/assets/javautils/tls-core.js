@@ -52,8 +52,9 @@ const FAILURE_REASON_RULES = Object.freeze([
     {
         key: 'hostname_verification',
         priority: 92,
-        regex: /No subject alternative DNS name matching\s+(\S+?)\.?\s+found|No name matching\s+(\S+?)\.?\s+found|Hostname\s+(\S+?)\s+not verified/i,
+        regex: /No subject alternative DNS name matching\s+(\S+?)\.?\s+found|No name matching\s+(\S+?)\.?\s+found|Hostname\s+(\S+?)\s+not verified|No subject alternative names present/i,
         normalize: (match) => {
+            if (/names present/i.test(match[0])) return 'Certificate name mismatch: the certificate has no subject alternative names';
             const host = String(match[1] || match[2] || match[3] || '').replace(/[.,]+$/, '');
             return host
                 ? `Certificate name mismatch: no certificate name matching ${host} found`
@@ -144,7 +145,7 @@ export function readTlsAlert(message, rawLines, { tlsVersion = null, rawStart = 
 }
 
 export const TLS_FAILURE_HIGHLIGHT =
-    /Fatal\s+\([^)]+\):|(?:Sent|Received) fatal alert:\s*[a-z0-9_]+|(?:SEND|RECV) TLSv?[\d.]+ ALERT:\s*fatal|No cipher suites? in common|No X\.509 cert selected|No available authentication scheme|No available client authentication scheme|KeyMgr:\s*no matching key found|issuers do not match|SSLHandshakeException|No subject alternative DNS name matching|No name matching|Hostname\s+\S+\s+not verified|PKIX path building failed|java\.net\.SocketException:\s*Connection reset|\bConnection reset\b|\bBroken pipe\b|\bEOFException\b|Connection closed by peer|SocketTimeoutException|Read timed out/i;
+    /Fatal\s+\([^)]+\):|(?:Sent|Received) fatal alert:\s*[a-z0-9_]+|(?:SEND|RECV) TLSv?[\d.]+ ALERT:\s*fatal|No cipher suites? in common|No X\.509 cert selected|No available authentication scheme|No available client authentication scheme|KeyMgr:\s*no matching key found|issuers do not match|SSLHandshakeException|No subject alternative (?:DNS name matching|names? (?:matching|present))|No name matching|Hostname\s+\S+\s+not verified|PKIX path building failed|java\.net\.SocketException:\s*Connection reset|\bConnection reset\b|\bBroken pipe\b|\bEOFException\b|Connection closed by peer|SocketTimeoutException|Read timed out/i;
 
 export function matchTlsFailureReason(text) {
     const value = String(text || '');
@@ -170,15 +171,54 @@ export function certificateCommonName(subject) {
     return value.replace(/\\([,+"\\<>;= ])/g, '$1');
 }
 
+// SunJSSE also reports I/O failures as local fatal alerts, long after the
+// handshake: "Fatal (UNEXPECTED_MESSAGE): <text of the exception>" for a socket, and
+// INTERNAL_ERROR when input is closed early. Every other alert is a TLS verdict.
+const LOCAL_FATAL = /^\s*Fatal\s+\(([A-Z0-9_]+)\):\s*(.*?)\s*\(?\s*$/i;
+const CLOSED_EARLY = /^closing inbound before receiving peer's close_notify\b/i;
+const TRANSPORT_REASON = /^(?:Connection reset(?: by peer)?|Connection closed by peer|Connection timed out|Read timed out|Broken pipe|Socket (?:is )?closed|Stream closed|Software caused connection abort|An (?:established connection was aborted|existing connection was forcibly closed) by .+|Remote host terminated the connection)\s*(?:[:(].*)?\.?$/i;
+const TRANSPORT_EXCEPTION = /^(?:java\.net\.Socket(?:Timeout)?Exception|java\.io\.(?:EOF|InterruptedIO)Exception|java\.nio\.channels\.(?:Asynchronous|Closed)\w*Exception)\b/;
+const SENT_ALERT = /^(?:Sent fatal alert:\s*|.*\bSEND (?:TLS|SSL)v?[\d.]+ ALERT:\s*fatal,\s*description\s*=\s*)([a-z0-9_]+)\s*$/i;
+
+export const tlsFatalAlert = message => String(message ?? '').match(LOCAL_FATAL)?.[1].toLowerCase() ?? null;
+export const isTlsTransportException = throwable => TRANSPORT_EXCEPTION.test(throwable?.type ?? '');
+
+// Operating-system messages are localized; the exception class is not. JSSE prints
+// the text of the exception as the reason. A record in which the two disagree is
+// not a plain I/O failure.
+function isTransportFatal(alert, reason, throwable) {
+    if (alert === 'internal_error') return CLOSED_EARLY.test(reason);
+    if (alert !== 'unexpected_message') return false;
+    if (!throwable) return TRANSPORT_REASON.test(reason);
+    if ((throwable.message.replace(/^\([a-z0-9_]+\)\s*/, '') || 'null') !== reason) return false;
+    return isTlsTransportException(throwable)
+        || /^(?:javax\.net\.ssl\.SSL|java\.io\.IO)Exception$/.test(throwable.type) && TRANSPORT_REASON.test(reason);
+}
+
+function postHandshakeTransport(text, { throwable, transportAlert }) {
+    const [, alert, reason] = String(text ?? '').match(LOCAL_FATAL) || [];
+    // JSSE's own reaction to a dead socket is not a separate TLS verdict.
+    const consequence = transportAlert != null && String(text ?? '').match(SENT_ALERT)?.[1].toLowerCase() === transportAlert;
+    if (!consequence && !(alert && isTransportFatal(alert.toLowerCase(), reason, throwable))) return null;
+    return { key: /timed out/i.test(reason) ? 'socket_timeout' : 'connection_reset', priority: 50,
+        text: text.trim().replace(/\s*\($/, ''), phase: 'post-handshake', promotesHandshakeFailure: false,
+        ...(consequence ? { consequence } : {}) };
+}
+
 export function classifyTlsFailureEvidence(text, {
     sawHandshakeFinished = false,
     closing = false,
+    // The exception of the same record, and the alert of a transport failure just before it.
+    throwable = null,
+    transportAlert = null,
 } = {}) {
-    if (sawHandshakeFinished && closing && !/(?:received|sent) fatal alert:/i.test(text)
+    if (sawHandshakeFinished && closing && [null, 'unexpected_message', 'internal_error'].includes(tlsFatalAlert(text)) && !/(?:received|sent) fatal alert:/i.test(text)
         && /\bSocketException\b|closing inbound before receiving peer's close_notify|^(?:SSLSocket )?duplex close failed|^input stream close depletion failed/i.test(text)) {
         return { key: 'socket_close_error', priority: 50, text: text.trim().replace(/\s*\($/, ''),
             phase: 'post-handshake', promotesHandshakeFailure: false };
     }
+    const transport = sawHandshakeFinished ? postHandshakeTransport(text, { throwable, transportAlert }) : null;
+    if (transport) return closing ? { ...transport, key: 'socket_close_error' } : transport;
     const evidence = matchTlsFailureReason(text);
     if (!evidence) return null;
 
@@ -229,6 +269,8 @@ export function summarizeTlsTransportFailure(failureReason, {
 } = {}) {
     const value = String(failureReason || '').trim();
     if (!value) return null;
+    // An alert such as BAD_RECORD_MAC says more than the socket text next to it.
+    if (![null, 'unexpected_message', 'internal_error', 'handshake_failure'].includes(tlsFatalAlert(value))) return null;
 
     // Missing log messages do not establish wire order or who reset a socket.
     const context = `handshake phase unknown${!sawServerHello ? '; ServerHello not captured' : ''}`;
