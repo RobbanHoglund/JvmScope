@@ -41,8 +41,8 @@ coordinates separately.
 
 The package is a desktop extension. Remote/virtual file providers are accessed
 through VS Code APIs without assuming a local filesystem path. Installed-package
-CI covers Windows, macOS and Linux. Real remote SSH/Codespaces environments are
-not yet covered by that matrix; browser-hosted VS Code (`vscode.dev`) is not supported.
+CI covers Windows and Linux, and [macOS on request](#test-on-macos). Real remote
+SSH/Codespaces environments are not yet covered by that matrix; browser-hosted VS Code (`vscode.dev`) is not supported.
 
 ## Stage 2 — deeper editor integration
 
@@ -336,17 +336,14 @@ The publishing job authenticates with GitHub Actions OIDC. See
    For a patch release, run `npm version patch --no-git-tag-version` from
    `extensions/vscode`.
 2. Merge the PR after CI passes. The `main` run packages and tests the VSIX.
-   The Marketplace job waits for the Windows, macOS and Linux installation
-   tests, then publishes the `jvmscope-vscode` artifact from that same run to
+   The Marketplace job waits for the Windows and Linux installation tests,
+   then publishes the `jvmscope-vscode` artifact from that same run to
    **RobbanHoglund.jvmscope**.
 3. Check the publishing job and verify the version on the
    [Marketplace listing](https://marketplace.visualstudio.com/items?itemName=RobbanHoglund.jvmscope).
    To retry after a transient failure, rerun the original `main` workflow for
    the release commit. The publishing job skips versions already published or
    superseded by a newer Marketplace version.
-   If GitHub has no free runner for a job, the
-   [retry workflow](../.github/workflows/retry-unassigned-jobs.yml) reruns it for
-   about five hours. The version is then published as soon as all tests pass.
 
 If a publishing fix has since landed on `main`, use **Run workflow** in
 **VS Code extension checks**, select `main`, and enter the pending stable
@@ -354,6 +351,15 @@ manifest version in `release_version`. The version must match the manifest on
 the selected commit. This run builds a fresh VSIX and runs the same tests before
 the publishing job can start. Pushes with the current version and manual runs
 with an empty `release_version` build and test without publishing.
+
+#### Test on macOS
+
+The extension has no platform-specific code or native modules, and every platform
+gets the same VSIX. GitHub often has no free Mac, so macOS isn't part of the
+automatic checks. To test it, use **Run workflow** in **VS Code extension checks**
+and select **test_macos**. The run fails if no Mac is free within 15 minutes. Then
+rerun the failed job later. Do this before a release that changes how the
+extension reads files or starts.
 
 The listing's short description comes from `extensions/vscode/package.json` and
 its Details page from `extensions/vscode/README.md`. Keep the overview concise;
