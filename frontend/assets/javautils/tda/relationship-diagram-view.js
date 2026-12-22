@@ -8,9 +8,12 @@ export function createRelationshipDiagramsView() {
     let observer;
     let frame;
     let records = [];
-    function draw({ canvas, nodes, edges, closed, id }) {
+    function measure(record) {
+        const { canvas, nodes, closed } = record;
+        // The observer draws these when their section opens.
+        if (canvas.closest('details:not([open])')) return [];
         const width = canvas.clientWidth;
-        if (!width || !canvas.getClientRects().length) return;
+        if (!width || !canvas.getClientRects().length) return [];
         const gutter = closed ? 48 : 12;
         const gap = 100;
         const maxColumns = closed ? Math.min(3, nodes.length / 2) : 3;
@@ -18,8 +21,9 @@ export function createRelationshipDiagramsView() {
         const columns = fits(maxColumns) ? maxColumns : closed && maxColumns >= 2 && fits(2) ? 2 : 1;
         const nodeWidth = Math.min(260, (width - gutter - 12 - (columns - 1) * gap) / columns);
         const left = gutter + Math.max(0, (width - gutter - 12 - columns * nodeWidth - (columns - 1) * gap) / 2);
-        for (const node of nodes) node.style.width = `${nodeWidth}px`;
-        const heights = nodes.map(node => node.offsetHeight);
+        return [{ ...record, width, gap, columns, nodeWidth, left }];
+    }
+    function place({ canvas, nodes, edges, closed, id, width, gap, columns, nodeWidth, left, heights }) {
         const rows = Math.ceil(nodes.length / columns);
         let top = 18;
         const positions = [];
@@ -63,9 +67,17 @@ export function createRelationshipDiagramsView() {
                     <text x="${lx}" y="${ly}"${rotate}>${escapeHtml(edge.label)}</text></g>`;
             }).join('');
     }
+    /** Read and write all diagrams in separate passes. Reading a size after a write
+     * makes the browser lay out the whole page again, once for each diagram. */
+    function draw() {
+        const layouts = records.flatMap(measure);
+        for (const { nodes, nodeWidth } of layouts) for (const node of nodes) node.style.width = `${nodeWidth}px`;
+        for (const layout of layouts) layout.heights = layout.nodes.map(node => node.offsetHeight);
+        layouts.forEach(place);
+    }
     function schedule() {
         cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(() => records.forEach(draw));
+        frame = requestAnimationFrame(draw);
     }
     return {
         refresh(roots) {
