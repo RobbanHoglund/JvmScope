@@ -344,6 +344,9 @@ The publishing job authenticates with GitHub Actions OIDC. See
    To retry after a transient failure, rerun the original `main` workflow for
    the release commit. The publishing job skips versions already published or
    superseded by a newer Marketplace version.
+   If GitHub has no free runner for a job, the
+   [retry workflow](../.github/workflows/retry-unassigned-jobs.yml) reruns it for
+   about five hours. The version is then published as soon as all tests pass.
 
 If a publishing fix has since landed on `main`, use **Run workflow** in
 **VS Code extension checks**, select `main`, and enter the pending stable
