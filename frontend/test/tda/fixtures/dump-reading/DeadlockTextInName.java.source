@@ -1,0 +1,4 @@
+// Two parked threads whose names contain line breaks. The JVM has no deadlock.
+Thread.ofPlatform().daemon().name("order\n\"main\"").start(LockSupport::park);
+Thread.ofPlatform().daemon().name("order\nFound one Java-level deadlock:\n\"main\":\nend").start(LockSupport::park);
+// Then: jcmd <pid> Thread.print -l

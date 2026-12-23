@@ -1,0 +1,21 @@
+import io.netty.channel.nio.*; import java.nio.channels.*; import java.util.concurrent.locks.*; import java.util.concurrent.atomic.*; import java.nio.file.*; import java.net.*; import java.io.*;
+import org.eclipse.jetty.server.*; import org.eclipse.jetty.server.handler.*; import org.eclipse.jetty.util.thread.*;
+public class Loops {
+  static final Object LOCK = new Object(); static volatile long sink;
+  static void nested() { try (var s = Selector.open()) { s.select(); } catch (IOException e) {} }
+  static void monitor() { synchronized (LOCK) { sink++; } }
+  static void spin() { while (true) sink++; }
+  static void read() { try (var ss = new ServerSocket(0); var c = new Socket("127.0.0.1", ss.getLocalPort())) { c.getInputStream().read(); } catch (IOException e) {} }
+  public static void main(String[] a) throws Exception {
+    var hold = new Thread(() -> { synchronized (LOCK) { LockSupport.park(); } }, "holder"); hold.setDaemon(true); hold.start(); Thread.sleep(100);
+    var g = new NioEventLoopGroup(5);
+    g.next().execute(Loops::nested); g.next().execute(Loops::monitor); g.next().execute(Loops::spin); g.next().execute(Loops::read); g.next().execute(() -> {});
+    var pool = new QueuedThreadPool(8, 4); pool.setName("jetty"); var server = new Server(pool); var con = new ServerConnector(server, 1, 1); server.addConnector(con);
+    server.setHandler(new AbstractHandler() { public void handle(String t, Request r, javax.servlet.http.HttpServletRequest q, javax.servlet.http.HttpServletResponse p) { LockSupport.park(); } });
+    server.start();
+    for (int i = 0; i < 2; i++) { var s = new Socket("127.0.0.1", con.getLocalPort()); s.getOutputStream().write("GET / HTTP/1.1\r\nHost: x\r\n\r\n".getBytes()); s.getOutputStream().flush(); Thread.sleep(200); }
+    Thread.sleep(700);
+    for (int i = 0; i < 2; i++) { new ProcessBuilder(System.getProperty("java.home") + "\\bin\\jcmd.exe", "" + ProcessHandle.current().pid(), "Thread.print", "-l").redirectOutput(Path.of("loops" + i + ".txt").toFile()).start().waitFor(); Thread.sleep(400); }
+    Runtime.getRuntime().halt(0);
+  }
+}

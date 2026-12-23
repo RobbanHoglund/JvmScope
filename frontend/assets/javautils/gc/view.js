@@ -6,6 +6,7 @@ import { formatGcTime } from './time.js';
 import { analyzeGc, MAX_GC_BYTES } from './parser.js';
 import { createGcClient } from './client.js';
 import { GC_EXAMPLES } from './examples.js';
+import { decodeCaptureText } from '../capture-text.js';
 import { bindHostInputs, bindSourceButton, createHostNavigation, syncSourceLinks, writeClipboard } from '../host/platform.js';
 
 const $=id=>document.getElementById(id);
@@ -46,7 +47,7 @@ async function onSources(sources){const id=begin();try{
 async function loadFiles(files){const id=begin();try{
     if(files.length!==1)throw new Error('Drop or choose one GC log at a time.');
     const file=files[0];if(file.size>MAX_GC_BYTES)throw new Error('The GC log exceeds 64 MiB. Split it into smaller captures.');
-    const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
+    const text=decodeCaptureText(await file.arrayBuffer(),{fatal:true});
     await accept(text,file.name,null,id);
 }catch(e){if(id===generation)error(e);}finally{if(id===generation)busy(false);}}
 async function loadExample(){const id=begin(),sample=examples[$('gcExample').value];controller=new AbortController();try{

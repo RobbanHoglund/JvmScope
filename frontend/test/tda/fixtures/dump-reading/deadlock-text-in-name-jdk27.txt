@@ -1,0 +1,108 @@
+41184:
+2026-12-23 12:46:46
+Full thread dump OpenJDK 64-Bit Server VM (27+35-FR mixed mode, sharing)
+
+"main" #3 [38544] prio=5 os_prio=0 cpu=1187.50ms elapsed=5.16s tid=0x0000023500139360 nid=38544 runnable  [0x00000074343ff000]
+   java.lang.Thread.State: RUNNABLE
+	at java.lang.ProcessImpl.waitForTimeoutInterruptibly(java.base@27/Native Method)
+	at java.lang.ProcessImpl.waitFor(java.base@27/ProcessImpl.java:587)
+	at Probe.capture(Probe.java:12)
+	at Probe.main(Probe.java:34)
+	at java.lang.invoke.LambdaForm$DMH/0x000000003c080400.invokeStatic(java.base@27/LambdaForm$DMH)
+	at java.lang.invoke.LambdaForm$MH/0x000000003c219000.invoke(java.base@27/LambdaForm$MH)
+	at java.lang.invoke.Invokers$Holder.invokeExact_MT(java.base@27/Invokers$Holder)
+	at jdk.internal.reflect.DirectMethodHandleAccessor.invokeImpl(java.base@27/DirectMethodHandleAccessor.java:155)
+	at jdk.internal.reflect.DirectMethodHandleAccessor.invoke(java.base@27/DirectMethodHandleAccessor.java:104)
+	at java.lang.reflect.Method.invoke(java.base@27/Method.java:583)
+	at com.sun.tools.javac.launcher.SourceLauncher.execute(jdk.compiler@27/SourceLauncher.java:268)
+	at com.sun.tools.javac.launcher.SourceLauncher.run(jdk.compiler@27/SourceLauncher.java:139)
+	at com.sun.tools.javac.launcher.SourceLauncher.main(jdk.compiler@27/SourceLauncher.java:77)
+
+   Locked ownable synchronizers:
+	- None
+
+"Common-Cleaner" #24 [19868] daemon prio=8 os_prio=1 cpu=0.00ms elapsed=4.99s tid=0x0000023525b238b0 nid=19868 in Object.wait()  [0x00000074353fe000]
+   java.lang.Thread.State: TIMED_WAITING (on object monitor)
+	at java.lang.Object.wait0(java.base@27/Native Method)
+	- waiting on <0x0000000602c00df8> (a java.lang.Object)
+	at java.lang.Object.wait(java.base@27/Object.java:391)
+	at java.lang.ref.ReferenceQueue.remove0(java.base@27/ReferenceQueue.java:122)
+	at java.lang.ref.ReferenceQueue.remove(java.base@27/ReferenceQueue.java:200)
+	- locked <0x0000000602c00df8> (a java.lang.Object)
+	at jdk.internal.ref.CleanerImpl.run(java.base@27/CleanerImpl.java:146)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+	at jdk.internal.misc.InnocuousThread.run(java.base@27/InnocuousThread.java:148)
+
+   Locked ownable synchronizers:
+	- None
+
+"ordinary-request" #34 [29088] daemon prio=5 os_prio=0 cpu=0.00ms elapsed=3.26s tid=0x000002352d2cf9a0 nid=29088 runnable  [0x0000007435ffe000]
+   java.lang.Thread.State: RUNNABLE
+	at sun.nio.ch.WEPoll.wait(java.base@27/Native Method)
+	at sun.nio.ch.WEPollSelectorImpl.doSelect(java.base@27/WEPollSelectorImpl.java:108)
+	at sun.nio.ch.SelectorImpl.lockAndDoSelect(java.base@27/SelectorImpl.java:130)
+	- locked <0x0000000605844900> (a sun.nio.ch.Util$2)
+	- locked <0x0000000605844688> (a sun.nio.ch.WEPollSelectorImpl)
+	at sun.nio.ch.SelectorImpl.select(java.base@27/SelectorImpl.java:147)
+	at Probe.lambda$main$0(Probe.java:18)
+	at Probe$$Lambda/0x000000003c218400.run(Unknown Source)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"another-request" #35 [37240] daemon prio=5 os_prio=0 cpu=0.00ms elapsed=3.16s tid=0x000002352d2b9ae0 nid=37240 waiting for monitor entry  [0x00000074360ff000]
+   java.lang.Thread.State: BLOCKED (on object monitor)
+	at sun.nio.ch.SelectorImpl.lockAndDoSelect(java.base@27/SelectorImpl.java:124)
+	- waiting to lock <0x0000000605844688> (a sun.nio.ch.WEPollSelectorImpl)
+	at sun.nio.ch.SelectorImpl.select(java.base@27/SelectorImpl.java:142)
+	at Probe.lambda$main$1(Probe.java:20)
+	at Probe$$Lambda/0x000000003c220800.run(Unknown Source)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"quote "one"    two" #39 [13932] daemon prio=5 os_prio=0 cpu=0.00ms elapsed=3.15s tid=0x000002352d2be5c0 nid=13932 waiting on condition  [0x00000074361ff000]
+   java.lang.Thread.State: WAITING (parking)
+	at jdk.internal.misc.Unsafe.park(java.base@27/Native Method)
+	at java.util.concurrent.locks.LockSupport.park(java.base@27/LockSupport.java:369)
+	at Probe$$Lambda/0x000000003c221c00.run(Unknown Source)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"order
+"main"" #43 [7680] daemon prio=5 os_prio=0 cpu=0.00ms elapsed=0.86s tid=0x000002352d2bad40 nid=7680 waiting on condition  [0x00000074366ff000]
+   java.lang.Thread.State: WAITING (parking)
+	at jdk.internal.misc.Unsafe.park(java.base@27/Native Method)
+	at java.util.concurrent.locks.LockSupport.park(java.base@27/LockSupport.java:369)
+	at Probe$$Lambda/0x000000003c226000.run(Unknown Source)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"order
+Found one Java-level deadlock:
+"main":
+end" #44 [38836] daemon prio=5 os_prio=0 cpu=0.00ms elapsed=0.39s tid=0x000002352d2bbb60 nid=38836 waiting on condition  [0x00000074367ff000]
+   java.lang.Thread.State: WAITING (parking)
+	at jdk.internal.misc.Unsafe.park(java.base@27/Native Method)
+	at java.util.concurrent.locks.LockSupport.park(java.base@27/LockSupport.java:369)
+	at Probe$$Lambda/0x000000003c226400.run(Unknown Source)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"VM Thread" os_prio=2 cpu=31.25ms elapsed=5.13s tid=0x00000235257c5620 nid=38948 runnable  
+
+JNI global refs: 19, weak refs: 0

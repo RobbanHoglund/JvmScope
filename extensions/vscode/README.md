@@ -108,9 +108,10 @@ through VS Code and transferred to the analysis view.
 
 The extension analyzes saved captures, rather than attaching to a running JVM.
 Verified inputs include HotSpot thread dumps and SunJSSE traces; missing evidence
-remains unknown. Imports accept UTF-8 text/JSON, up to **50 files** and **64 MiB in
-total per import**. TLS opens one log at a time. Sessions remain in memory until
-the analyzer closes or VS Code reloads.
+remains unknown. Imports accept text/JSON in UTF-8, or in UTF-16 with a byte-order
+mark, up to **50 files** and **64 MiB in total per import**, both as stored and as
+UTF-8 text. TLS opens one log at a time. Sessions remain in memory until the
+analyzer closes or VS Code reloads.
 
 ## Guides and support
 

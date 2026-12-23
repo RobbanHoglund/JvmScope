@@ -23,6 +23,7 @@ import { createTlsInspector } from './tls-inspector-view.js';
 import { copyTlsSecuritySummary, tlsGroupSummary, tlsSecurityText } from './tls-security-copy.js';
 import { renderTlsRuntimeOnly, replaceTlsSecurity, toggleTlsEvidence } from './tls-security-view.js';
 import { bindTlsWorkspace } from './tls-workspace.js';
+import { readCaptureText } from './capture-text.js';
 import { tlsDiagnosis, tlsObservedSequence, reconcileTlsSelection } from './tls-sequence-model.js';
 
 
@@ -1063,7 +1064,7 @@ async function loadFile(file, hostSourceId = null) {
     setLoading(true);
     hideError();
     try {
-        const text = await file.text();
+        const text = await readCaptureText(file);
         if (!inputRequestGate.isCurrent(requestId)) return;
         await loadText(text, file.name, requestId, null, hostSourceId);
     } catch (error) {

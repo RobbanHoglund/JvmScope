@@ -1,0 +1,46 @@
+29828:
+2026-12-23 12:51:11
+Full thread dump OpenJDK 64-Bit Server VM (27+35-FR mixed mode, sharing)
+
+"main" #3 [2400] prio=5 os_prio=0 cpu=781.25ms elapsed=2.09s tid=0x0000025e91473860 nid=2400 runnable  [0x000000b90f8ff000]
+   java.lang.Thread.State: RUNNABLE
+	at java.lang.ProcessImpl.waitForInterruptibly(java.base@27/Native Method)
+	at java.lang.ProcessImpl.waitFor(java.base@27/ProcessImpl.java:558)
+	at OneShot.main(OneShot.java:18)
+	at java.lang.invoke.LambdaForm$DMH/0x0000000085080400.invokeStatic(java.base@27/LambdaForm$DMH)
+	at java.lang.invoke.LambdaForm$MH/0x0000000085201400.invoke(java.base@27/LambdaForm$MH)
+	at java.lang.invoke.Invokers$Holder.invokeExact_MT(java.base@27/Invokers$Holder)
+	at jdk.internal.reflect.DirectMethodHandleAccessor.invokeImpl(java.base@27/DirectMethodHandleAccessor.java:155)
+	at jdk.internal.reflect.DirectMethodHandleAccessor.invoke(java.base@27/DirectMethodHandleAccessor.java:104)
+	at java.lang.reflect.Method.invoke(java.base@27/Method.java:583)
+	at com.sun.tools.javac.launcher.SourceLauncher.execute(jdk.compiler@27/SourceLauncher.java:268)
+	at com.sun.tools.javac.launcher.SourceLauncher.run(jdk.compiler@27/SourceLauncher.java:139)
+	at com.sun.tools.javac.launcher.SourceLauncher.main(jdk.compiler@27/SourceLauncher.java:77)
+
+   Locked ownable synchronizers:
+	- None
+
+"one-shot" #34 [13984] daemon prio=5 os_prio=0 cpu=93.75ms elapsed=1.02s tid=0x0000025ebe4df5c0 nid=13984 waiting on condition  [0x000000b9113fe000]
+   java.lang.Thread.State: WAITING (parking)
+	at jdk.internal.misc.Unsafe.park(java.base@27/Native Method)
+	at java.util.concurrent.locks.LockSupport.park(java.base@27/LockSupport.java:369)
+	at OneShot.lambda$once$0(OneShot.java:12)
+	at OneShot$$Lambda/0x0000000085208800.accept(Unknown Source)
+	at sun.nio.ch.SelectorImpl.processReadyEvents(java.base@27/SelectorImpl.java:298)
+	at sun.nio.ch.WEPollSelectorImpl.processEvents(java.base@27/WEPollSelectorImpl.java:180)
+	at sun.nio.ch.WEPollSelectorImpl.doSelect(java.base@27/WEPollSelectorImpl.java:116)
+	at sun.nio.ch.SelectorImpl.lockAndDoSelect(java.base@27/SelectorImpl.java:130)
+	- locked <0x00000006045b2b90> (a sun.nio.ch.Util$2)
+	- locked <0x00000006045b2918> (a sun.nio.ch.WEPollSelectorImpl)
+	at sun.nio.ch.SelectorImpl.select(java.base@27/SelectorImpl.java:168)
+	at OneShot.once(OneShot.java:12)
+	at OneShot$$Lambda/0x0000000085200400.run(Unknown Source)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"VM Thread" os_prio=2 cpu=15.62ms elapsed=2.06s tid=0x0000025eb6b29f30 nid=17864 runnable  
+
+JNI global refs: 19, weak refs: 0

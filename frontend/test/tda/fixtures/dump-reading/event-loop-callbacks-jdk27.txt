@@ -1,0 +1,355 @@
+45332:
+2026-12-23 13:18:10
+Full thread dump OpenJDK 64-Bit Server VM (27+35-FR mixed mode, sharing)
+
+"holder" #25 [45208] daemon prio=5 os_prio=0 cpu=0.00ms elapsed=2.90s tid=0x0000019e040b6690 nid=45208 waiting on condition  [0x00000055f97ff000]
+   java.lang.Thread.State: WAITING (parking)
+	at jdk.internal.misc.Unsafe.park(java.base@27/Native Method)
+	at java.util.concurrent.locks.LockSupport.park(java.base@27/LockSupport.java:369)
+	at Loops.lambda$main$0(Loops.java:10)
+	- locked <0x0000000603000898> (a java.lang.Object)
+	at Loops$$Lambda/0x0000000028042000.run(Unknown Source)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"nioEventLoopGroup-2-1" #31 [45296] prio=10 os_prio=2 cpu=0.00ms elapsed=2.21s tid=0x0000019e0753e730 nid=45296 runnable  [0x00000055f9cfe000]
+   java.lang.Thread.State: RUNNABLE
+	at sun.nio.ch.WEPoll.wait(java.base@27/Native Method)
+	at sun.nio.ch.WEPollSelectorImpl.doSelect(java.base@27/WEPollSelectorImpl.java:108)
+	at sun.nio.ch.SelectorImpl.lockAndDoSelect(java.base@27/SelectorImpl.java:130)
+	- locked <0x00000006038000d0> (a sun.nio.ch.Util$2)
+	- locked <0x0000000603800078> (a sun.nio.ch.WEPollSelectorImpl)
+	at sun.nio.ch.SelectorImpl.select(java.base@27/SelectorImpl.java:147)
+	at Loops.nested(Loops.java:5)
+	at Loops$$Lambda/0x0000000028097000.run(Unknown Source)
+	at io.netty.util.concurrent.AbstractEventExecutor.runTask(AbstractEventExecutor.java:173)
+	at io.netty.util.concurrent.AbstractEventExecutor.safeExecute(AbstractEventExecutor.java:166)
+	at io.netty.util.concurrent.SingleThreadEventExecutor.runAllTasks(SingleThreadEventExecutor.java:472)
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:569)
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998)
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74)
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"nioEventLoopGroup-2-2" #32 [29712] prio=10 os_prio=2 cpu=0.00ms elapsed=2.21s tid=0x0000019e07541e50 nid=29712 waiting for monitor entry  [0x00000055f9dfe000]
+   java.lang.Thread.State: BLOCKED (on object monitor)
+	at Loops.monitor(Loops.java:6)
+	- waiting to lock <0x0000000603000898> (a java.lang.Object)
+	at Loops$$Lambda/0x00000000280a4400.run(Unknown Source)
+	at io.netty.util.concurrent.AbstractEventExecutor.runTask(AbstractEventExecutor.java:173)
+	at io.netty.util.concurrent.AbstractEventExecutor.safeExecute(AbstractEventExecutor.java:166)
+	at io.netty.util.concurrent.SingleThreadEventExecutor.runAllTasks(SingleThreadEventExecutor.java:472)
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:569)
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998)
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74)
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"nioEventLoopGroup-2-3" #33 [2648] prio=10 os_prio=2 cpu=2109.38ms elapsed=2.21s tid=0x0000019e075469c0 nid=2648 runnable  [0x00000055f9efe000]
+   java.lang.Thread.State: RUNNABLE
+	at Loops.spin(Loops.java:7)
+	at Loops$$Lambda/0x00000000280a4800.run(Unknown Source)
+	at io.netty.util.concurrent.AbstractEventExecutor.runTask(AbstractEventExecutor.java:173)
+	at io.netty.util.concurrent.AbstractEventExecutor.safeExecute(AbstractEventExecutor.java:166)
+	at io.netty.util.concurrent.SingleThreadEventExecutor.runAllTasks(SingleThreadEventExecutor.java:472)
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:569)
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998)
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74)
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"nioEventLoopGroup-2-4" #34 [37056] prio=10 os_prio=2 cpu=0.00ms elapsed=2.20s tid=0x0000019e075472d0 nid=37056 runnable  [0x00000055f9ffe000]
+   java.lang.Thread.State: RUNNABLE
+	at sun.nio.ch.SocketDispatcher.read0(java.base@27/Native Method)
+	at sun.nio.ch.SocketDispatcher.read(java.base@27/SocketDispatcher.java:47)
+	at sun.nio.ch.NioSocketImpl.tryRead(java.base@27/NioSocketImpl.java:250)
+	at sun.nio.ch.NioSocketImpl.implRead(java.base@27/NioSocketImpl.java:301)
+	at sun.nio.ch.NioSocketImpl.read(java.base@27/NioSocketImpl.java:356)
+	at sun.nio.ch.NioSocketImpl$1.read(java.base@27/NioSocketImpl.java:798)
+	at java.net.Socket$SocketInputStream.implRead(java.base@27/Socket.java:984)
+	at java.net.Socket$SocketInputStream.read(java.base@27/Socket.java:974)
+	at java.net.Socket$SocketInputStream.read(java.base@27/Socket.java:968)
+	at Loops.read(Loops.java:8)
+	at Loops$$Lambda/0x00000000280a4c00.run(Unknown Source)
+	at io.netty.util.concurrent.AbstractEventExecutor.runTask(AbstractEventExecutor.java:173)
+	at io.netty.util.concurrent.AbstractEventExecutor.safeExecute(AbstractEventExecutor.java:166)
+	at io.netty.util.concurrent.SingleThreadEventExecutor.runAllTasks(SingleThreadEventExecutor.java:472)
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:569)
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998)
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74)
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- <0x0000000603a2e7d0> (a java.util.concurrent.locks.ReentrantLock$NonfairSync)
+
+"nioEventLoopGroup-2-5" #35 [34888] prio=10 os_prio=2 cpu=0.00ms elapsed=2.20s tid=0x0000019e07548c00 nid=34888 runnable  [0x00000055fa0ff000]
+   java.lang.Thread.State: RUNNABLE
+	at sun.nio.ch.WEPoll.wait(java.base@27/Native Method)
+	at sun.nio.ch.WEPollSelectorImpl.doSelect(java.base@27/WEPollSelectorImpl.java:108)
+	at sun.nio.ch.SelectorImpl.lockAndDoSelect(java.base@27/SelectorImpl.java:130)
+	- locked <0x00000006038c1ea0> (a io.netty.channel.nio.SelectedSelectionKeySet)
+	- locked <0x00000006038c1df8> (a sun.nio.ch.WEPollSelectorImpl)
+	at sun.nio.ch.SelectorImpl.select(java.base@27/SelectorImpl.java:147)
+	at io.netty.channel.nio.SelectedSelectionKeySetSelector.select(SelectedSelectionKeySetSelector.java:68)
+	at io.netty.channel.nio.NioEventLoop.select(NioEventLoop.java:887)
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:526)
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998)
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74)
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"jetty-46" #46 [11980] prio=5 os_prio=0 cpu=0.00ms elapsed=1.89s tid=0x0000019e0765bf70 nid=11980 runnable  [0x00000055fabfe000]
+   java.lang.Thread.State: RUNNABLE
+	at sun.nio.ch.WEPoll.wait(java.base@27/Native Method)
+	at sun.nio.ch.WEPollSelectorImpl.doSelect(java.base@27/WEPollSelectorImpl.java:108)
+	at sun.nio.ch.SelectorImpl.lockAndDoSelect(java.base@27/SelectorImpl.java:130)
+	- locked <0x0000000603815150> (a sun.nio.ch.Util$2)
+	- locked <0x00000006038150f8> (a sun.nio.ch.WEPollSelectorImpl)
+	at sun.nio.ch.SelectorImpl.select(java.base@27/SelectorImpl.java:147)
+	at org.eclipse.jetty.io.ManagedSelector.nioSelect(ManagedSelector.java:183)
+	at org.eclipse.jetty.io.ManagedSelector.select(ManagedSelector.java:190)
+	at org.eclipse.jetty.io.ManagedSelector$SelectorProducer.select(ManagedSelector.java:606)
+	at org.eclipse.jetty.io.ManagedSelector$SelectorProducer.produce(ManagedSelector.java:543)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.produceTask(EatWhatYouKill.java:362)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.doProduce(EatWhatYouKill.java:186)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.tryProduce(EatWhatYouKill.java:173)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.run(EatWhatYouKill.java:131)
+	at org.eclipse.jetty.util.thread.ReservedThreadExecutor$ReservedThread.run(ReservedThreadExecutor.java:409)
+	at org.eclipse.jetty.util.thread.QueuedThreadPool.runJob(QueuedThreadPool.java:883)
+	at org.eclipse.jetty.util.thread.QueuedThreadPool$Runner.run(QueuedThreadPool.java:1034)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"jetty-49" #49 [7556] prio=5 os_prio=0 cpu=0.00ms elapsed=1.90s tid=0x0000019e0769e9c0 nid=7556 waiting on condition  [0x00000055faefe000]
+   java.lang.Thread.State: WAITING (parking)
+	at jdk.internal.misc.Unsafe.park(java.base@27/Native Method)
+	at java.util.concurrent.locks.LockSupport.park(java.base@27/LockSupport.java:369)
+	at Loops$1.handle(Loops.java:14)
+	at org.eclipse.jetty.server.handler.HandlerWrapper.handle(HandlerWrapper.java:127)
+	at org.eclipse.jetty.server.Server.handle(Server.java:516)
+	at org.eclipse.jetty.server.HttpChannel.lambda$handle$1(HttpChannel.java:487)
+	at org.eclipse.jetty.server.HttpChannel$$Lambda/0x0000000028196400.dispatch(Unknown Source)
+	at org.eclipse.jetty.server.HttpChannel.dispatch(HttpChannel.java:732)
+	at org.eclipse.jetty.server.HttpChannel.handle(HttpChannel.java:479)
+	at org.eclipse.jetty.server.HttpConnection.onFillable(HttpConnection.java:277)
+	at org.eclipse.jetty.io.AbstractConnection$ReadCallback.succeeded(AbstractConnection.java:311)
+	at org.eclipse.jetty.io.FillInterest.fillable(FillInterest.java:105)
+	at org.eclipse.jetty.io.ChannelEndPoint$1.run(ChannelEndPoint.java:104)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.runTask(EatWhatYouKill.java:338)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.doProduce(EatWhatYouKill.java:315)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.tryProduce(EatWhatYouKill.java:173)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.produce(EatWhatYouKill.java:137)
+	at org.eclipse.jetty.io.ManagedSelector$$Lambda/0x000000002812dc00.run(Unknown Source)
+	at org.eclipse.jetty.util.thread.QueuedThreadPool.runJob(QueuedThreadPool.java:883)
+	at org.eclipse.jetty.util.thread.QueuedThreadPool$Runner.run(QueuedThreadPool.java:1034)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"VM Thread" os_prio=2 cpu=15.62ms elapsed=2.98s tid=0x0000019e7b1d8110 nid=30648 runnable  
+
+JNI global refs: 19, weak refs: 0
+
+45332:
+2026-12-23 13:18:11
+Full thread dump OpenJDK 64-Bit Server VM (27+35-FR mixed mode, sharing)
+
+"holder" #25 [45208] daemon prio=5 os_prio=0 cpu=0.00ms elapsed=3.90s tid=0x0000019e040b6690 nid=45208 waiting on condition  [0x00000055f97ff000]
+   java.lang.Thread.State: WAITING (parking)
+	at jdk.internal.misc.Unsafe.park(java.base@27/Native Method)
+	at java.util.concurrent.locks.LockSupport.park(java.base@27/LockSupport.java:369)
+	at Loops.lambda$main$0(Loops.java:10)
+	- locked <0x0000000603000898> (a java.lang.Object)
+	at Loops$$Lambda/0x0000000028042000.run(Unknown Source)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"nioEventLoopGroup-2-1" #31 [45296] prio=10 os_prio=2 cpu=0.00ms elapsed=3.21s tid=0x0000019e0753e730 nid=45296 runnable  [0x00000055f9cfe000]
+   java.lang.Thread.State: RUNNABLE
+	at sun.nio.ch.WEPoll.wait(java.base@27/Native Method)
+	at sun.nio.ch.WEPollSelectorImpl.doSelect(java.base@27/WEPollSelectorImpl.java:108)
+	at sun.nio.ch.SelectorImpl.lockAndDoSelect(java.base@27/SelectorImpl.java:130)
+	- locked <0x00000006038000d0> (a sun.nio.ch.Util$2)
+	- locked <0x0000000603800078> (a sun.nio.ch.WEPollSelectorImpl)
+	at sun.nio.ch.SelectorImpl.select(java.base@27/SelectorImpl.java:147)
+	at Loops.nested(Loops.java:5)
+	at Loops$$Lambda/0x0000000028097000.run(Unknown Source)
+	at io.netty.util.concurrent.AbstractEventExecutor.runTask(AbstractEventExecutor.java:173)
+	at io.netty.util.concurrent.AbstractEventExecutor.safeExecute(AbstractEventExecutor.java:166)
+	at io.netty.util.concurrent.SingleThreadEventExecutor.runAllTasks(SingleThreadEventExecutor.java:472)
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:569)
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998)
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74)
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"nioEventLoopGroup-2-2" #32 [29712] prio=10 os_prio=2 cpu=0.00ms elapsed=3.20s tid=0x0000019e07541e50 nid=29712 waiting for monitor entry  [0x00000055f9dfe000]
+   java.lang.Thread.State: BLOCKED (on object monitor)
+	at Loops.monitor(Loops.java:6)
+	- waiting to lock <0x0000000603000898> (a java.lang.Object)
+	at Loops$$Lambda/0x00000000280a4400.run(Unknown Source)
+	at io.netty.util.concurrent.AbstractEventExecutor.runTask(AbstractEventExecutor.java:173)
+	at io.netty.util.concurrent.AbstractEventExecutor.safeExecute(AbstractEventExecutor.java:166)
+	at io.netty.util.concurrent.SingleThreadEventExecutor.runAllTasks(SingleThreadEventExecutor.java:472)
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:569)
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998)
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74)
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"nioEventLoopGroup-2-3" #33 [2648] prio=10 os_prio=2 cpu=3093.75ms elapsed=3.20s tid=0x0000019e075469c0 nid=2648 runnable  [0x00000055f9efe000]
+   java.lang.Thread.State: RUNNABLE
+	at Loops.spin(Loops.java:7)
+	at Loops$$Lambda/0x00000000280a4800.run(Unknown Source)
+	at io.netty.util.concurrent.AbstractEventExecutor.runTask(AbstractEventExecutor.java:173)
+	at io.netty.util.concurrent.AbstractEventExecutor.safeExecute(AbstractEventExecutor.java:166)
+	at io.netty.util.concurrent.SingleThreadEventExecutor.runAllTasks(SingleThreadEventExecutor.java:472)
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:569)
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998)
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74)
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"nioEventLoopGroup-2-4" #34 [37056] prio=10 os_prio=2 cpu=0.00ms elapsed=3.20s tid=0x0000019e075472d0 nid=37056 runnable  [0x00000055f9ffe000]
+   java.lang.Thread.State: RUNNABLE
+	at sun.nio.ch.SocketDispatcher.read0(java.base@27/Native Method)
+	at sun.nio.ch.SocketDispatcher.read(java.base@27/SocketDispatcher.java:47)
+	at sun.nio.ch.NioSocketImpl.tryRead(java.base@27/NioSocketImpl.java:250)
+	at sun.nio.ch.NioSocketImpl.implRead(java.base@27/NioSocketImpl.java:301)
+	at sun.nio.ch.NioSocketImpl.read(java.base@27/NioSocketImpl.java:356)
+	at sun.nio.ch.NioSocketImpl$1.read(java.base@27/NioSocketImpl.java:798)
+	at java.net.Socket$SocketInputStream.implRead(java.base@27/Socket.java:984)
+	at java.net.Socket$SocketInputStream.read(java.base@27/Socket.java:974)
+	at java.net.Socket$SocketInputStream.read(java.base@27/Socket.java:968)
+	at Loops.read(Loops.java:8)
+	at Loops$$Lambda/0x00000000280a4c00.run(Unknown Source)
+	at io.netty.util.concurrent.AbstractEventExecutor.runTask(AbstractEventExecutor.java:173)
+	at io.netty.util.concurrent.AbstractEventExecutor.safeExecute(AbstractEventExecutor.java:166)
+	at io.netty.util.concurrent.SingleThreadEventExecutor.runAllTasks(SingleThreadEventExecutor.java:472)
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:569)
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998)
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74)
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- <0x0000000603a2e7d0> (a java.util.concurrent.locks.ReentrantLock$NonfairSync)
+
+"nioEventLoopGroup-2-5" #35 [34888] prio=10 os_prio=2 cpu=0.00ms elapsed=3.20s tid=0x0000019e07548c00 nid=34888 runnable  [0x00000055fa0ff000]
+   java.lang.Thread.State: RUNNABLE
+	at sun.nio.ch.WEPoll.wait(java.base@27/Native Method)
+	at sun.nio.ch.WEPollSelectorImpl.doSelect(java.base@27/WEPollSelectorImpl.java:108)
+	at sun.nio.ch.SelectorImpl.lockAndDoSelect(java.base@27/SelectorImpl.java:130)
+	- locked <0x00000006038c1ea0> (a io.netty.channel.nio.SelectedSelectionKeySet)
+	- locked <0x00000006038c1df8> (a sun.nio.ch.WEPollSelectorImpl)
+	at sun.nio.ch.SelectorImpl.select(java.base@27/SelectorImpl.java:147)
+	at io.netty.channel.nio.SelectedSelectionKeySetSelector.select(SelectedSelectionKeySetSelector.java:68)
+	at io.netty.channel.nio.NioEventLoop.select(NioEventLoop.java:887)
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:526)
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998)
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74)
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"jetty-46" #46 [11980] prio=5 os_prio=0 cpu=0.00ms elapsed=2.89s tid=0x0000019e0765bf70 nid=11980 runnable  [0x00000055fabfe000]
+   java.lang.Thread.State: RUNNABLE
+	at sun.nio.ch.WEPoll.wait(java.base@27/Native Method)
+	at sun.nio.ch.WEPollSelectorImpl.doSelect(java.base@27/WEPollSelectorImpl.java:108)
+	at sun.nio.ch.SelectorImpl.lockAndDoSelect(java.base@27/SelectorImpl.java:130)
+	- locked <0x0000000603815150> (a sun.nio.ch.Util$2)
+	- locked <0x00000006038150f8> (a sun.nio.ch.WEPollSelectorImpl)
+	at sun.nio.ch.SelectorImpl.select(java.base@27/SelectorImpl.java:147)
+	at org.eclipse.jetty.io.ManagedSelector.nioSelect(ManagedSelector.java:183)
+	at org.eclipse.jetty.io.ManagedSelector.select(ManagedSelector.java:190)
+	at org.eclipse.jetty.io.ManagedSelector$SelectorProducer.select(ManagedSelector.java:606)
+	at org.eclipse.jetty.io.ManagedSelector$SelectorProducer.produce(ManagedSelector.java:543)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.produceTask(EatWhatYouKill.java:362)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.doProduce(EatWhatYouKill.java:186)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.tryProduce(EatWhatYouKill.java:173)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.run(EatWhatYouKill.java:131)
+	at org.eclipse.jetty.util.thread.ReservedThreadExecutor$ReservedThread.run(ReservedThreadExecutor.java:409)
+	at org.eclipse.jetty.util.thread.QueuedThreadPool.runJob(QueuedThreadPool.java:883)
+	at org.eclipse.jetty.util.thread.QueuedThreadPool$Runner.run(QueuedThreadPool.java:1034)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"jetty-49" #49 [7556] prio=5 os_prio=0 cpu=0.00ms elapsed=2.89s tid=0x0000019e0769e9c0 nid=7556 waiting on condition  [0x00000055faefe000]
+   java.lang.Thread.State: WAITING (parking)
+	at jdk.internal.misc.Unsafe.park(java.base@27/Native Method)
+	at java.util.concurrent.locks.LockSupport.park(java.base@27/LockSupport.java:369)
+	at Loops$1.handle(Loops.java:14)
+	at org.eclipse.jetty.server.handler.HandlerWrapper.handle(HandlerWrapper.java:127)
+	at org.eclipse.jetty.server.Server.handle(Server.java:516)
+	at org.eclipse.jetty.server.HttpChannel.lambda$handle$1(HttpChannel.java:487)
+	at org.eclipse.jetty.server.HttpChannel$$Lambda/0x0000000028196400.dispatch(Unknown Source)
+	at org.eclipse.jetty.server.HttpChannel.dispatch(HttpChannel.java:732)
+	at org.eclipse.jetty.server.HttpChannel.handle(HttpChannel.java:479)
+	at org.eclipse.jetty.server.HttpConnection.onFillable(HttpConnection.java:277)
+	at org.eclipse.jetty.io.AbstractConnection$ReadCallback.succeeded(AbstractConnection.java:311)
+	at org.eclipse.jetty.io.FillInterest.fillable(FillInterest.java:105)
+	at org.eclipse.jetty.io.ChannelEndPoint$1.run(ChannelEndPoint.java:104)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.runTask(EatWhatYouKill.java:338)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.doProduce(EatWhatYouKill.java:315)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.tryProduce(EatWhatYouKill.java:173)
+	at org.eclipse.jetty.util.thread.strategy.EatWhatYouKill.produce(EatWhatYouKill.java:137)
+	at org.eclipse.jetty.io.ManagedSelector$$Lambda/0x000000002812dc00.run(Unknown Source)
+	at org.eclipse.jetty.util.thread.QueuedThreadPool.runJob(QueuedThreadPool.java:883)
+	at org.eclipse.jetty.util.thread.QueuedThreadPool$Runner.run(QueuedThreadPool.java:1034)
+	at java.lang.Thread.runWith(java.base@27/Thread.java:1540)
+	at java.lang.Thread.run(java.base@27/Thread.java:1527)
+
+   Locked ownable synchronizers:
+	- None
+
+"VM Thread" os_prio=2 cpu=15.62ms elapsed=3.98s tid=0x0000019e7b1d8110 nid=30648 runnable  
+
+JNI global refs: 19, weak refs: 0

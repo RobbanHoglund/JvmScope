@@ -356,15 +356,58 @@ export function evaluateRuntimeStackPatterns(thread) {
     return rankedResult(candidates);
 }
 
-/** Scores supported selector/event-loop frames without using thread names. */
-export function evaluateSelectorOrEventLoopPattern(thread) {
+const FRAMEWORK_LOOP_FRAME = /(?:io\.netty\.channel\.(?:nio\.NioEventLoop|epoll\.EpollEventLoop|kqueue\.KQueueEventLoop|SingleThreadIoEventLoop)\.(?:run|select|processSelectedKeys)\(|org\.eclipse\.jetty\.io\.ManagedSelector\.(?:select|doSelect|run)\()/;
+const SELECTOR_FRAME = /(?:sun\.nio\.ch\.(?:(?:WE|E)?Poll|KQueue|Windows)SelectorImpl\.(?:doSelect|lockAndDoSelect)|java\.nio\.channels\.Selector\.select\()/;
+const isLoopFrame = frame => FRAMEWORK_LOOP_FRAME.test(frame) || SELECTOR_FRAME.test(frame);
+// Code that a loop runs for its own work. Blocking sockets, files and name
+// lookups (java.net, java.io, NioSocketImpl) are not part of it.
+const LOOP_INTERNAL_FRAME = /^(?:[^\s(]*\/)?(?:java\.(?:lang|nio|security|util)|javax\.(?:crypto|net\.ssl)|jdk\.internal|sun\.(?:misc|nio\.(?!ch\.NioSocketImpl)|security)|com\.sun\.crypto|io\.netty|org\.eclipse\.jetty)\b/;
+
+/**
+ * Tells a stable role, "this thread runs a loop", from what it does right now.
+ * The loop frame stays at the bottom of the stack while a callback runs, and
+ * that callback can use a selector of its own.
+ */
+function eventLoopActivity(thread) {
     const frames = stackFrames(thread);
+    const loopFrames = frames.filter(isLoopFrame);
+    if (!loopFrames.length) return { loopFrames, framework: false, inCallback: false, waiting: false };
+    const innermost = frames.findIndex(isLoopFrame), outermost = frames.findLastIndex(isLoopFrame);
+    const inCallback = frames.slice(0, outermost).some(frame => !LOOP_INTERNAL_FRAME.test(frame));
+    // HotSpot reports a selecting platform thread as RUNNABLE. Only a virtual
+    // thread parks while it selects, in the JDK poller directly above the selector.
+    const polling = innermost > 0 && /(?:^|\/)sun\.nio\.ch\.Poller\./.test(frames[innermost - 1]);
+    return {
+        loopFrames,
+        framework: FRAMEWORK_LOOP_FRAME.test(frames[outermost]),
+        inCallback,
+        waiting: ['BLOCKED', 'WAITING', 'TIMED_WAITING'].includes(thread?.javaState) && (inCallback || !polling),
+    };
+}
+
+/**
+ * True for a thread with a selector or event loop on its stack, whatever the
+ * loop does at the moment. CPU is measured over an interval, so its threshold
+ * follows this role and not the frame seen at the end of the interval.
+ */
+export function isGenericSelectorOrEventLoopThread(thread) {
+    return eventLoopActivity(thread).loopFrames.length > 0;
+}
+
+/** Explains what a wait means for the loop, or returns null when that is unknown. */
+export function eventLoopWaitReason(thread) {
+    const { framework, inCallback, waiting } = eventLoopActivity(thread);
+    if (!waiting) return null;
+    if (framework) return 'this event-loop thread serves nothing else while it waits';
+    // One Selector.select(action) call does not prove that a loop surrounds it.
+    return inCallback ? 'it waits inside a selector callback, so other work for this thread may be delayed' : null;
+}
+
+/** Scores a selector or event loop that does its own work, without using thread names. */
+export function evaluateSelectorOrEventLoopPattern(thread) {
     const state = String(thread?.javaState || '');
-    const preciseFrames = matchingFrames(
-        frames,
-        /(?:sun\.nio\.ch\.(?:(?:WE|E)?Poll|KQueue|Windows)SelectorImpl\.(?:doSelect|lockAndDoSelect)|java\.nio\.channels\.Selector\.select\(|io\.netty\.channel\.(?:nio\.NioEventLoop|epoll\.EpollEventLoop|kqueue\.KQueueEventLoop)\.(?:run|select|processSelectedKeys)\(|org\.eclipse\.jetty\.io\.ManagedSelector\.(?:select|doSelect|run)\()/,
-    );
-    if (!preciseFrames.length) return null;
+    const { loopFrames: preciseFrames, inCallback, waiting } = eventLoopActivity(thread);
+    if (!preciseFrames.length || inCallback || waiting) return null;
 
     const signals = [signal('exact-library-frame', 'Fully qualified selector or event-loop frame', 75)];
     if (state === 'RUNNABLE') {
@@ -396,8 +439,4 @@ export function isLockAcquisitionPark(thread) {
 
 export function detectGenericSynchronizationScenario(thread) {
     return evaluateSynchronizationPatterns(thread).primary;
-}
-
-export function isGenericSelectorOrEventLoopThread(thread) {
-    return Boolean(evaluateSelectorOrEventLoopPattern(thread));
 }

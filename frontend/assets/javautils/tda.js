@@ -47,6 +47,7 @@ import { escapeAttr, escapeHtml } from './tda/ui-safety.js';
 import { renderBlockingPatternView } from './tda/blocking-pattern-view.js';
 import './tda/blocking-patterns.css';
 import { patternSnapshot } from './tda/blocking-patterns.js';
+import { readCaptureText } from './capture-text.js';
 import { createBlockingFinding, inputDigest } from './findings-report.js';
 import { createFindingsReportView } from './findings-report-view.js';
 const findingsReport = createFindingsReportView(document.getElementById('findingReportHost'));
@@ -4353,7 +4354,7 @@ function onLoadText(text, name, kind = 'file', mode) {
 
 function readThreadDumpFiles(files, kind) {
     return Promise.all(files.map(async file => {
-        try { return { source: { text: await file.text(), name: file.name, kind } }; }
+        try { return { source: { text: await readCaptureText(file), name: file.name, kind } }; }
         catch { return { failure: `${file.name} could not be read. Choose a readable text or JSON dump.` }; }
     })).then(results => ({
         sources: results.filter(result => result.source).map(result => result.source),

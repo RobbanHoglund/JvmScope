@@ -11,7 +11,7 @@ import { annotateThreadChanges } from './changes.js';
 import { analyzeClassInitialization } from './class-initialization.js';
 import { createRunnableCpuThresholds, evaluateAllocationRate, evaluateMeasuredCpu, evaluateRunnableCpu, getRunnableCpuThresholdProfile, isPossibleLivelockCandidate, isPossibleStarvationCandidate } from './classification.js';
 import { diagnosticEvidenceFor } from './diagnostics.js';
-import { evaluateRuntimeStackPatterns, evaluateSelectorOrEventLoopPattern, evaluateSynchronizationPatterns, isGenericSelectorOrEventLoopThread } from './generic-classification.js';
+import { evaluateRuntimeStackPatterns, evaluateSelectorOrEventLoopPattern, evaluateSynchronizationPatterns, eventLoopWaitReason, isGenericSelectorOrEventLoopThread } from './generic-classification.js';
 import { correlateThreadsAcrossSnapshots } from './identity.js';
 import { createContentionRule } from './lock-contention.js';
 import { annotateLockPrecedence } from './lock-precedence.js';
@@ -598,7 +598,7 @@ function shouldPrefilterRunnableClusterMatch(thread, representative) {
 function shouldExcludeFromRunnableClusters(thread) {
     return (
         isJvmInternalThread(thread) ||
-        isSelectorOrEventLoopThread(thread)
+        Boolean(evaluateSelectorOrEventLoopPattern(thread))
     );
 }
 
@@ -1003,7 +1003,8 @@ function classifyThreadScenario(thread, cpuThresholds) {
     const state = String(thread.javaState || '');
     const name = String(thread.threadName || '');
     const selectorPattern = evaluateSelectorOrEventLoopPattern(thread);
-    const infrastructureThread = Boolean(selectorPattern);
+    const infrastructureThread = isSelectorOrEventLoopThread(thread);
+    const loopWaitReason = eventLoopWaitReason(thread);
     const runtimePatterns = evaluateRuntimeStackPatterns(thread);
     const runtimeCandidates = [runtimePatterns.primary, ...runtimePatterns.alternates].filter(Boolean);
     const runtimePattern = (key) => runtimeCandidates.find((candidate) => candidate.key === key) || null;
@@ -1036,7 +1037,7 @@ function classifyThreadScenario(thread, cpuThresholds) {
     ) => {
         thread.scenarioKey = key;
         thread.scenarioLabel = label;
-        thread.scenarioReason = reason;
+        thread.scenarioReason = loopWaitReason ? `${reason}; ${loopWaitReason}` : reason;
         thread.scenarioConfidence = confidence;
         thread.scenarioSeverity = severity;
         thread.scenarioEvidence = diagnosticEvidenceFor(key);
@@ -1208,19 +1209,18 @@ function classifyThreadScenario(thread, cpuThresholds) {
 
 
     // 12. Selector / event-loop infrastructure thread
-    if (infrastructureThread) {
-        if (cpuEvidence.hotScenario) {
-            setScenario(
-                'hot-selector-event-loop',
-                'Hot selector/event loop',
-                `Selector/event-loop thread: ${cpuEvidence.reason}`,
-                cpuEvidence.scenarioConfidence,
-                cpuEvidence.scenarioSeverity,
-                selectorPattern,
-            );
-            return;
-        }
-
+    if (infrastructureThread && cpuEvidence.hotScenario) {
+        setScenario(
+            'hot-selector-event-loop',
+            'Hot selector/event loop',
+            `Selector/event-loop thread: ${cpuEvidence.reason}`,
+            cpuEvidence.scenarioConfidence,
+            cpuEvidence.scenarioSeverity,
+            selectorPattern,
+        );
+        return;
+    }
+    if (selectorPattern) {
         setScenario(
             'selector-event-loop',
             'Selector/event loop',

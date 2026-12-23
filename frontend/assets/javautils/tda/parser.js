@@ -34,9 +34,12 @@ const CLASS_INITIALIZATION_MONITOR_LINE =
 const LOCKED_LINE = /^\s*-\s+locked <(?<lockId>0x[0-9a-fA-F]+)>\s+\((?<lockType>[^)]+)\)/;
 const OWNABLE_SYNCHRONIZERS_HEADER = /^\s*Locked ownable synchronizers:\s*$/;
 const OWNABLE_SYNCHRONIZER_LINE = /^\s*-\s+<(?<lockId>0x[0-9a-fA-F]+)>\s+\((?<lockType>[^)]+)\)/;
-const DEADLOCK_FOUND_LINE = /^Found (?:one|\d+) Java-level deadlock:/;
+const DEADLOCK_FOUND_LINE = /^Found (?:one|[1-9]\d*) Java-level deadlock:\s*$/;
+const DEADLOCK_REPORT_END = /^(?:Java stack information for the threads listed above:|Found (?:a total of )?\d+ deadlocks?\.|JNI global |Full thread dump )/;
 const DEADLOCK_THREAD_LINE = /^"(?<threadName>.*)":\s*$/;
-const DEADLOCK_HELD_BY_LINE = /^\s*which is held by "(?<heldBy>.*)"\s*$/;
+const DEADLOCK_WAIT_LINE = /^\s*waiting /;
+// HotSpot adds 'in JNI,' when native code requested the monitor.
+const DEADLOCK_HELD_BY_LINE = /^\s*(?:in JNI, )?which is held by "(?<heldBy>.*)"\s*$/;
 const DEADLOCK_WAITING_MONITOR_LINE =
     /^\s*waiting to lock monitor\s+\S+\s+\(object\s+(?<lockId>0x[0-9a-fA-F]+),\s+(?<lockType>[^)]+)\),?\s*$/;
 const DEADLOCK_WAITING_SYNCHRONIZER_LINE =
@@ -45,11 +48,16 @@ const CARRYING_VIRTUAL_THREAD_LINE = /^\s*Carrying virtual thread #(?<vtId>\d+)\
 const MOUNTED_VIRTUAL_THREAD_LINE = /^\s*Mounted virtual thread #(?<vtId>\d+)\s*$/;
 const THREAD_DUMP_SECTION_BOUNDARIES = [
     /^JNI global (?:refs|references):/,
-    /^Found (?:one|\d+) Java-level deadlock:/,
+    DEADLOCK_FOUND_LINE,
     /^Java stack information for the threads listed above:/,
     /^Threads class SMR info:/,
     /^_java_thread_list=/,
 ];
+// Lines HotSpot prints inside a thread block, also when a copied dump lost its indentation.
+const THREAD_BLOCK_LINE = /^(?:at\s|-\s|java\.lang\.Thread\.State:|Locked ownable synchronizers:|(?:Carrying|Mounted) virtual thread #|Compiling:|No compile task|JavaThread state:|Thread:\s*0x)/;
+// 'example.BrokenException: message', with or without a log prefix. Frames after
+// it belong to that exception. A wrapped stack frame ends in ')' and never matches.
+const EXCEPTION_TRACE_LINE = /^(?:(?:Caused by|Suppressed): |Exception in thread |(?:[A-Za-z_$][\w$]*\.)+[\w$]+(?::\s|\s*$)|[\w$]*(?:Exception|Error)(?::\s|\s*$))|\s(?:[A-Za-z_$][\w$]*\.)+[\w$]*(?:Exception|Error|Throwable)(?::\s|\s*$)/;
 const KNOWN_HEADER_FIELDS = new Set([
     'prio', 'os_prio', 'cpu', 'elapsed', 'tid', 'nid', 'allocated', 'defined_classes',
 ]);
@@ -330,12 +338,82 @@ function isThreadDumpSectionBoundary(line) {
 function splitThreadHeader(rawHeaderLine) {
     // HotSpot prints names verbatim, including empty names and embedded quotes.
     // The closing quote is followed by JVM fields, never part of the name.
+    // A deadlock participant ends in '":', which no header does.
+    if (DEADLOCK_THREAD_LINE.test(rawHeaderLine)) return null;
     return rawHeaderLine.match(/^"(?<threadName>.*)"\s+(?<rest>.+)$/)?.groups || null;
 }
 
 function isSuspectedThreadHeader(line) {
     const parts = splitThreadHeader(line);
     return Boolean(parts && /(?:^|\s)(?:#\d+\b|(?:prio|os_prio|tid|nid)=)/.test(parts.rest));
+}
+
+// A line break inside a thread name splits its header: only this tail has JVM fields.
+function isSplitThreadHeaderTail(line) {
+    return /\s(?:os_)?prio=-?\d+\s/.test(line) && /\stid=0x[0-9a-f]+\s/i.test(line)
+        && /"\s+(?:#\d|daemon\s|(?:os_)?prio=)/.test(line);
+}
+
+/**
+ * Finds the headers that a line break in the thread name splits, as first line
+ * index -> last line index. HotSpot prints names verbatim, so the lines between
+ * can look like another thread header or like a deadlock report.
+ */
+function findSplitThreadHeaders(lines) {
+    const splitHeaders = new Map();
+    let quoted = -1; // First line that starts with a quote and is no header.
+    let unclosed = -1; // First such line that also leaves its quote open.
+    let inDeadlockReport = false; // Its participants start with a quote too.
+    const reset = () => { quoted = unclosed = -1; inDeadlockReport = false; };
+    for (const [index, line] of lines.entries()) {
+        const looksComplete = isSuspectedThreadHeader(line);
+        if (looksComplete || isSplitThreadHeaderTail(line)) {
+            // The rest of a name can itself look like a complete header. Only an
+            // open quote before it tells them apart.
+            const start = looksComplete ? unclosed : quoted < 0 ? index : quoted;
+            if (start >= 0) splitHeaders.set(start, index);
+            reset();
+        } else if (FULL_THREAD_DUMP_HEADER_LINE.test(line)) {
+            reset();
+        } else if (quoted < 0 && startsDeadlockReport(lines, index)) {
+            inDeadlockReport = true;
+        } else if (line.startsWith('"') && !inDeadlockReport) {
+            if (quoted < 0) quoted = index;
+            // Quoted output such as "key": "value" closes its quotes. Two quotes at
+            // the start are the JVM's own and the first character of the name.
+            if (unclosed < 0 && (line.startsWith('""') || line.split('"').length % 2 === 0)) unclosed = index;
+        }
+    }
+    return splitHeaders;
+}
+
+function nextTextIndex(lines, index) {
+    let next = index + 1;
+    while (next < lines.length && !lines[next].trim()) next += 1;
+    return next;
+}
+
+/** The marker alone can be log text. The JVM underlines it or names a waiting thread. */
+function startsDeadlockReport(lines, index) {
+    if (!DEADLOCK_FOUND_LINE.test(lines[index])) return false;
+    const next = nextTextIndex(lines, index);
+    return /^={5,}\s*$/.test(lines[next] || '')
+        || (DEADLOCK_THREAD_LINE.test(lines[next] || '') && DEADLOCK_WAIT_LINE.test(lines[nextTextIndex(lines, next)] || ''));
+}
+
+/** Without its wait, a quoted line is part of a longer name, unless the report ends there. */
+function deadlockParticipant(lines, index) {
+    const name = lines[index].match(DEADLOCK_THREAD_LINE)?.groups.threadName;
+    const next = lines[nextTextIndex(lines, index)];
+    return name != null && (next == null || DEADLOCK_WAIT_LINE.test(next) || DEADLOCK_REPORT_END.test(next)) ? name : null;
+}
+
+/** Text that cannot belong to the current thread, such as application log output. */
+function interruptsThreadBlock(line, previousLine) {
+    const text = line.trimStart();
+    if (!text || THREAD_BLOCK_LINE.test(text)) return false;
+    // Within a block, an unknown line may be a frame wrapped by an email or a terminal.
+    return (text === line && !previousLine.trim()) || EXCEPTION_TRACE_LINE.test(text);
 }
 
 function toHeaderResult(match, format, rawHeaderLine) {
@@ -375,7 +453,8 @@ export function parseThreadHeader(rawHeaderLine) {
     if (modern) return modern;
     const namedHeader = splitThreadHeader(rawHeaderLine);
     if (!namedHeader) return null;
-    const headerFields = `"thread" ${namedHeader.rest}`;
+    // Long blank runs only make the patterns below backtrack; HotSpot prints at most two.
+    const headerFields = `"thread" ${namedHeader.rest.replace(/\s{3,}/g, '  ')}`;
     const standardMatch = headerFields.match(THREAD_HEADER);
     if (standardMatch?.groups) return toHeaderResult(standardMatch, 'hotspot-standard', rawHeaderLine);
 
@@ -464,7 +543,16 @@ export function parseThreadDump(text, { snapshotIndex = 0, diagnostics = null, s
     }
     const lines = source.split('\n');
     const threads = [];
+    const splitHeaders = findSplitThreadHeaders(lines);
+    let splitHeaderEnd = -1;
     let current = null;
+    let hasStateLine = false;
+    let interruptedAt = null;
+
+    function endInterruption() {
+        if (interruptedAt != null && diagnostics) (diagnostics.interruptedLines ??= []).push(interruptedAt);
+        interruptedAt = null;
+    }
 
     function flush() {
         if (!current) return;
@@ -481,6 +569,16 @@ export function parseThreadDump(text, { snapshotIndex = 0, diagnostics = null, s
 
     for (const [lineIndex, line] of lines.entries()) {
         const lineNumber = lineIndex + 1;
+        if (splitHeaders.has(lineIndex)) {
+            flush();
+            endInterruption();
+            splitHeaderEnd = splitHeaders.get(lineIndex);
+            if (diagnostics) (diagnostics.unparsedHeaderLines ??= []).push(splitHeaderEnd + 1);
+        }
+        if (lineIndex <= splitHeaderEnd) continue;
+        if (diagnostics && DEADLOCK_FOUND_LINE.test(line) && !startsDeadlockReport(lines, lineIndex)) {
+            (diagnostics.unreadDeadlockLines ??= []).push(lineNumber);
+        }
         if (current && isThreadDumpSectionBoundary(line)) {
             flush();
             continue;
@@ -489,6 +587,8 @@ export function parseThreadDump(text, { snapshotIndex = 0, diagnostics = null, s
         const header = parseThreadHeader(line);
         if (header) {
             flush();
+            endInterruption();
+            hasStateLine = false;
             if (header.invalidCpuTime && diagnostics) diagnostics.skippedRecords = (diagnostics.skippedRecords || 0) + 1;
             const cpu = toNumberOrNull(header.cpu);
             const elapsed = toNumberOrNull(header.elapsed);
@@ -544,15 +644,23 @@ export function parseThreadDump(text, { snapshotIndex = 0, diagnostics = null, s
 
         if (isSuspectedThreadHeader(line) || /^#\d+\s+"/.test(line)) {
             flush();
+            endInterruption();
             if (diagnostics) (diagnostics.unparsedHeaderLines ??= []).push(lineNumber);
             continue;
         }
         if (!current) continue;
+        const stateMatch = line.match(JAVA_STATE);
+        // The JVM prints one state per thread. A second one lost its own header.
+        if (interruptsThreadBlock(line, lines[lineIndex - 1]) || (stateMatch && hasStateLine)) {
+            flush();
+            interruptedAt = lineNumber;
+            continue;
+        }
         current.rawBlock.push(line);
         current.rawEndLine = lineNumber;
 
-        const stateMatch = line.match(JAVA_STATE);
         if (stateMatch?.groups) {
+            hasStateLine = true;
             current.javaState = stateMatch.groups.state || null;
             current.javaStateDetail = stateMatch.groups.detail || null;
             continue;
@@ -572,18 +680,25 @@ export function parseThreadDump(text, { snapshotIndex = 0, diagnostics = null, s
     }
 
     flush();
+    // File text has no end marker, so a separator after the last thread hides nothing.
+    if (threads.at(-1)?.format !== 'hotspot-file-text') endInterruption();
     return resolveThreadJoins(resolveEmbeddedCarriers(assignThreadSourceKeys(threads, snapshotIndex)));
 }
 
 export function parseDeadlocks(text) {
     const lines = String(text || '').replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
+    const splitHeaders = findSplitThreadHeaders(lines);
     const cycles = [];
     let entries = [];
     let inDeadlockSection = false;
     let current = null;
+    let ownerLine = -1;
+    let brokenName = null; // 'participant' or 'owner' while a name continues on the next line.
 
     function flushEntry() {
-        if (current?.heldBy != null) entries.push(current);
+        // The JVM lists only participants here. Keep one whose owner line is
+        // unreadable; dropping it would hide a confirmed deadlock.
+        if (current) entries.push(current);
         current = null;
     }
 
@@ -591,29 +706,54 @@ export function parseDeadlocks(text) {
         flushEntry();
         // Each HotSpot deadlock section reports its participants in cycle order.
         // Names need not be unique; preserve every entry for lock-based resolution.
-        if (entries.length) cycles.push({ id: cycles.length + 1, threads: entries });
+        if (inDeadlockSection) cycles.push({ id: cycles.length + 1, threads: entries });
         entries = [];
         inDeadlockSection = false;
+        brokenName = null;
     }
 
-    for (const line of lines) {
+    for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index];
+        if (splitHeaders.has(index)) {
+            flushSection();
+            index = splitHeaders.get(index);
+            continue;
+        }
         if (DEADLOCK_FOUND_LINE.test(line)) {
             flushSection();
-            inDeadlockSection = true;
+            inDeadlockSection = startsDeadlockReport(lines, index);
             continue;
         }
-        if (!inDeadlockSection) {
-            continue;
-        }
-        if (/^Java stack information for the threads listed above:/.test(line)) {
+        if (!inDeadlockSection) continue;
+        if (DEADLOCK_REPORT_END.test(line) || isSuspectedThreadHeader(line)) {
             flushSection();
+            continue;
+        }
+        if (brokenName === 'participant') {
+            // This wait belongs to the name that could not be read.
+            if (DEADLOCK_WAIT_LINE.test(line)) brokenName = null;
             continue;
         }
 
-        const threadMatch = line.match(DEADLOCK_THREAD_LINE);
-        if (threadMatch?.groups) {
+        const threadName = deadlockParticipant(lines, index);
+        if (threadName != null) {
+            brokenName = null;
             flushEntry();
-            current = { threadName: threadMatch.groups.threadName, waitingLockId: null, waitingLockType: null, heldBy: null };
+            current = { threadName, waitingLockId: null, waitingLockType: null, heldBy: null };
+            continue;
+        }
+        if (brokenName === 'owner') {
+            if (!line.trim()) brokenName = null;
+            continue;
+        }
+        // Text at the start of a line continues a name with a line break. It must
+        // not lend its lock, or the readable half of its name, to another thread.
+        const underline = !current && !entries.length && /^=+\s*$/.test(line);
+        if (!underline && /^(?!waiting |in JNI|which )\S/.test(line)) {
+            const continuesOwner = current && index === ownerLine + 1;
+            if (continuesOwner) current.heldBy = null;
+            flushEntry();
+            brokenName = continuesOwner ? 'owner' : line.startsWith('"') ? 'participant' : null;
             continue;
         }
         if (!current) continue;
@@ -626,8 +766,10 @@ export function parseDeadlocks(text) {
             continue;
         }
 
-        const heldByMatch = line.match(DEADLOCK_HELD_BY_LINE);
-        if (heldByMatch?.groups) current.heldBy = heldByMatch.groups.heldBy;
+        if (/which is held by "/.test(line)) {
+            current.heldBy = line.match(DEADLOCK_HELD_BY_LINE)?.groups.heldBy ?? null;
+            ownerLine = index;
+        }
     }
     flushSection();
     return cycles;
@@ -783,26 +925,32 @@ export function analyzeThreadDump(text, { snapshotIndexOffset = 0 } = {}) {
             supportedThreadHeaders: parsedThreads.length,
             truncatedThreads: truncatedThreads.length,
             unparsedThreadHeaders: diagnostics.unparsedHeaderLines?.length || 0,
+            interruptedThreadBlocks: diagnostics.interruptedLines?.length || 0,
+            unreadDeadlockReports: diagnostics.unreadDeadlockLines?.length || 0,
             headerOnlyVmThreads: headerOnlyVmThreads.length,
         });
         const incomplete = !parsedThreads.length || truncatedThreads.length || diagnostics.unparsedThreadHeaders
-            || diagnostics.skippedRecords || diagnostics.invalidJson || diagnostics.collectionIncomplete;
+            || diagnostics.interruptedThreadBlocks || diagnostics.unreadDeadlockReports || diagnostics.skippedRecords || diagnostics.invalidJson || diagnostics.collectionIncomplete;
         return { ...snapshot, parsedThreads, diagnostics, parsingStatus: incomplete ? 'partial' : 'success' };
     });
     const sum = key => snapshots.reduce((total, snapshot) => total + (snapshot.diagnostics[key] || 0), 0);
     const supportedThreadHeaders = sum('supportedThreadHeaders');
     const truncatedThreads = sum('truncatedThreads');
     const unparsedThreadHeaders = sum('unparsedThreadHeaders');
+    const interruptedThreadBlocks = sum('interruptedThreadBlocks');
+    const unreadDeadlockReports = sum('unreadDeadlockReports');
     const incompleteSnapshots = snapshots.filter(snapshot => snapshot.parsingStatus !== 'success').length;
     const warnings = [];
     if (!supportedThreadHeaders) warnings.push('No supported thread headers were found in the supplied content.');
     if (truncatedThreads) warnings.push(`${truncatedThreads} parsed thread block(s) appears truncated or incomplete.`);
     if (unparsedThreadHeaders) warnings.push(`${unparsedThreadHeaders} suspected thread header(s) could not be parsed; their blocks were excluded.`);
+    if (interruptedThreadBlocks) warnings.push(`Other output interrupts the thread list in ${interruptedThreadBlocks} place(s); lines from there to the next thread header were excluded.`);
+    if (unreadDeadlockReports) warnings.push(`${unreadDeadlockReports} line(s) announce a Java-level deadlock without a readable JVM report. A deadlock is neither confirmed nor ruled out.`);
     if (incompleteSnapshots) warnings.push(`${incompleteSnapshots} snapshot(s) is incomplete; thread arrivals and departures cannot be determined reliably.`);
     return {
         status: !supportedThreadHeaders ? 'unsupported' : incompleteSnapshots ? 'partial' : 'success',
         snapshots, warnings,
-        diagnostics: { supportedThreadHeaders, snapshots: snapshots.length, truncatedThreads, unparsedThreadHeaders,
+        diagnostics: { supportedThreadHeaders, snapshots: snapshots.length, truncatedThreads, unparsedThreadHeaders, interruptedThreadBlocks, unreadDeadlockReports,
             headerOnlyVmThreads: sum('headerOnlyVmThreads'), incompleteSnapshots, skippedRecords: sum('skippedRecords') },
     };
 }
