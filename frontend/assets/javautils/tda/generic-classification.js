@@ -362,7 +362,7 @@ export function evaluateSelectorOrEventLoopPattern(thread) {
     const state = String(thread?.javaState || '');
     const preciseFrames = matchingFrames(
         frames,
-        /(?:sun\.nio\.ch\.(?:EPoll|KQueue|Poll)SelectorImpl\.(?:doSelect|lockAndDoSelect)|java\.nio\.channels\.Selector\.select\(|io\.netty\.channel\.(?:nio\.NioEventLoop|epoll\.EpollEventLoop|kqueue\.KQueueEventLoop)\.(?:run|select|processSelectedKeys)\(|org\.eclipse\.jetty\.io\.ManagedSelector\.(?:select|doSelect|run)\()/,
+        /(?:sun\.nio\.ch\.(?:(?:WE|E)?Poll|KQueue|Windows)SelectorImpl\.(?:doSelect|lockAndDoSelect)|java\.nio\.channels\.Selector\.select\(|io\.netty\.channel\.(?:nio\.NioEventLoop|epoll\.EpollEventLoop|kqueue\.KQueueEventLoop)\.(?:run|select|processSelectedKeys)\(|org\.eclipse\.jetty\.io\.ManagedSelector\.(?:select|doSelect|run)\()/,
     );
     if (!preciseFrames.length) return null;
 
@@ -382,6 +382,16 @@ export function evaluateSelectorOrEventLoopPattern(thread) {
         signals,
         matchedFrames: preciseFrames,
     });
+}
+
+const LOCK_ACQUISITION_PATTERNS = new Set(['reentrant-lock-contention', 'rwlock-reader-wait', 'rwlock-writer-lock']);
+
+/**
+ * A park without an observed owner can be a condition, a latch or an idle pool
+ * worker. Only a recognized lock acquisition may be called contention.
+ */
+export function isLockAcquisitionPark(thread) {
+    return LOCK_ACQUISITION_PATTERNS.has(evaluateSynchronizationPatterns(thread).primary?.key);
 }
 
 export function detectGenericSynchronizationScenario(thread) {

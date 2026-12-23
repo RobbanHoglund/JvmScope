@@ -1,0 +1,38 @@
+41092
+2026-12-23T07:40:36.032933900Z
+27+35-FR
+
+#27 "hot-waiter" WAITING 2026-12-23T07:40:36.045930300Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    at java.base/java.lang.Object.wait(Object.java:391)
+    at HotFile.once(HotFile.java:4)
+    - locked <java.lang.Object@42496268>
+    at HotFile.lambda$main$2(HotFile.java:9)
+    at java.base/java.lang.Thread.run(Thread.java:1527)
+
+#28 "hot-nested" WAITING 2026-12-23T07:40:36.045930300Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    at java.base/java.lang.Object.wait(Object.java:391)
+    at HotFile.nested(HotFile.java:5)
+    - locked <java.lang.Object@1294b038>
+    - locked <java.lang.Object@4826ac0b>
+    at HotFile.lambda$main$3(HotFile.java:10)
+    at java.base/java.lang.Thread.run(Thread.java:1527)
+
+#29 "real-owner" TIMED_WAITING 2026-12-23T07:40:36.045930300Z
+    at java.base/java.lang.Thread.sleepNanos0(Native Method)
+    at java.base/java.lang.Thread.sleepNanos(Thread.java:562)
+    at java.base/java.lang.Thread.sleep(Thread.java:593)
+    at HotFile.lambda$main$4(HotFile.java:12)
+    - locked <java.lang.Object@42496268>
+    at java.base/java.lang.Thread.run(Thread.java:1527)
+
+#30 "blocked" BLOCKED 2026-12-23T07:40:36.045930300Z
+    at HotFile.lambda$main$5(HotFile.java:13)
+    - waiting to lock <java.lang.Object@42496268>
+    at java.base/java.lang.Thread.run(Thread.java:1527)
+
+#31 "blocked-inner" BLOCKED 2026-12-23T07:40:36.045930300Z
+    at HotFile.lambda$main$6(HotFile.java:14)
+    - waiting to lock <java.lang.Object@1294b038>
+    at java.base/java.lang.Thread.run(Thread.java:1527)

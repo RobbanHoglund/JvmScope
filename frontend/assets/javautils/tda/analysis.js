@@ -11,7 +11,7 @@ import { annotateThreadChanges } from './changes.js';
 import { analyzeClassInitialization } from './class-initialization.js';
 import { createRunnableCpuThresholds, evaluateAllocationRate, evaluateMeasuredCpu, evaluateRunnableCpu, getRunnableCpuThresholdProfile, isPossibleLivelockCandidate, isPossibleStarvationCandidate } from './classification.js';
 import { diagnosticEvidenceFor } from './diagnostics.js';
-import { evaluateRuntimeStackPatterns, evaluateSelectorOrEventLoopPattern, evaluateSynchronizationPatterns, isGenericSelectorOrEventLoopThread } from './generic-classification.js';
+import { evaluateRuntimeStackPatterns, evaluateSelectorOrEventLoopPattern, evaluateSynchronizationPatterns, isGenericSelectorOrEventLoopThread, isLockAcquisitionPark } from './generic-classification.js';
 import { correlateThreadsAcrossSnapshots } from './identity.js';
 import { annotateLockPrecedence } from './lock-precedence.js';
 import { annotateSeriesDiagnostics } from './series-diagnostics.js';
@@ -591,7 +591,7 @@ function shouldPrefilterRunnableClusterMatch(thread, representative) {
 
 function shouldExcludeFromRunnableClusters(thread) {
     return (
-        isJvmInternalThreadName(thread.threadName) ||
+        isJvmInternalThread(thread) ||
         isSelectorOrEventLoopThread(thread)
     );
 }
@@ -883,8 +883,18 @@ function isJvmInternalThreadName(name) {
         threadName.startsWith('GC Thread#') ||
         threadName.startsWith('G1 ') ||
         threadName.startsWith('C1 CompilerThread') ||
-        threadName.startsWith('C2 CompilerThread')
+        threadName.startsWith('C2 CompilerThread') ||
+        threadName.startsWith('JVMCI-native CompilerThread') ||
+        threadName === 'Sweeper thread'
     );
+}
+
+function isJvmInternalThread(thread) {
+    if (isJvmInternalThreadName(thread?.threadName)) return true;
+    // Since JDK 8 HotSpot prints '#id' for every Java thread. A header with
+    // os_prio but no id, state or stack is a native VM thread, such as the
+    // ZGC, Shenandoah and Parallel GC workers, whose names vary by collector.
+    return thread?.osPrio != null && thread.jvmId == null && !thread.javaState && !thread.stackFrames;
 }
 
 function collectThreadFindings(thread, cpuThresholds) {
@@ -910,7 +920,7 @@ function collectThreadFindings(thread, cpuThresholds) {
         });
     };
 
-    if (isJvmInternalThreadName(name)) {
+    if (isJvmInternalThread(thread)) {
         return findings;
     }
 
@@ -1173,7 +1183,7 @@ function classifyThreadScenario(thread, cpuThresholds) {
 
 
     // JVM infrastructure threads should never be flagged CPU hot
-    if (isJvmInternalThreadName(name)) {
+    if (isJvmInternalThread(thread)) {
         const internalReason =
             name === 'Reference Handler' || isReferenceHandlerStack(thread)
                 ? 'JVM reference-processing thread; normally expected and not an application hotspot by itself'
@@ -1326,10 +1336,7 @@ function buildLockContentionChains(threads) {
         const waiters = (waiterEntry?.waiters || []).filter(thread => {
             if (owners.length) return true;
             if ((thread.waitingLocks || []).some(lock => lock.lockId === lockId && lock.kind === 'monitor-enter')) return true;
-            // An ownerless park can be a condition, latch or ordinary parking.
-            // Reuse the existing acquisition classification before calling it contention.
-            return ['reentrant-lock-contention', 'rwlock-reader-wait', 'rwlock-writer-lock']
-                .includes(evaluateSynchronizationPatterns(thread).primary?.key);
+            return isLockAcquisitionPark(thread);
         });
 
         if (waiters.length === 0) continue;

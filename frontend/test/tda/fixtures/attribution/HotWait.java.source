@@ -1,0 +1,19 @@
+public class HotWait {
+  static final Object lock=new Object(), outer=new Object(), inner=new Object();
+  static volatile boolean park; 
+  static void once(long ms) throws Exception { synchronized(lock){ lock.wait(ms); } }
+  static void nested(long ms) throws Exception { synchronized(outer){ synchronized(inner){ outer.wait(ms); } } }
+  public static void main(String[] a) throws Exception {
+    Thread n=new Thread(()->{ while(!park) synchronized(lock){ lock.notifyAll(); } },"notifier"); n.setDaemon(true); n.start();
+    Thread n2=new Thread(()->{ while(!park) synchronized(outer){ outer.notifyAll(); } },"notifier2"); n2.setDaemon(true); n2.start();
+    Thread w=new Thread(()->{ try { for(int i=0;i<20000;i++) once(1); while(true) once(0);} catch(Exception e){} },"hot-waiter"); w.start();
+    Thread w2=new Thread(()->{ try { for(int i=0;i<20000;i++) nested(1); while(true) nested(0);} catch(Exception e){} },"hot-nested"); w2.start();
+    Thread.sleep(Long.parseLong(a[0])); park=true; n.join(); n2.join(); Thread.sleep(300);
+    Thread o=new Thread(()->{ synchronized(lock){ try{Thread.sleep(100000);}catch(Exception e){} } },"real-owner"); o.start(); Thread.sleep(200);
+    Thread b=new Thread(()->{ synchronized(lock){ } },"blocked"); b.start();
+    Thread b2=new Thread(()->{ synchronized(inner){ } },"blocked-inner"); b2.start();
+    Thread.sleep(300);
+    new ProcessBuilder("jcmd",""+ProcessHandle.current().pid(),"Thread.print","-l").redirectOutput(new java.io.File(a[1])).start().waitFor();
+    System.exit(0);
+  }
+}

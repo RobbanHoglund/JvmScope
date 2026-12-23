@@ -1,4 +1,5 @@
 import { parseModernLockLine } from './dump-to-file.js';
+import { relockKind } from './parser.js';
 
 const CONTENDED_WAIT_KINDS = new Set(['monitor-enter', 'synchronizer-park']);
 
@@ -30,7 +31,8 @@ const EVIDENCE_LABELS = Object.freeze({
 });
 
 const LINE_PATTERNS = Object.freeze([
-    { kind: 'monitor-enter', pattern: /^\s*-\s+(?:waiting to lock|waiting to re-lock in wait\(\)) <(?<lockId>0x[0-9a-f]+)>\s+\((?<lockType>[^)]+)\)/i },
+    { kind: 'monitor-enter', pattern: /^\s*-\s+waiting to lock <(?<lockId>0x[0-9a-f]+)>\s+\((?<lockType>[^)]+)\)/i },
+    { kind: 'monitor-relock', pattern: /^\s*-\s+waiting to re-lock in wait\(\) <(?<lockId>0x[0-9a-f]+)>\s+\((?<lockType>[^)]+)\)/i },
     { kind: 'monitor-wait', pattern: /^\s*-\s+waiting on <(?<lockId>0x[0-9a-f]+)>\s+\((?<lockType>[^)]+)\)/i },
     { kind: 'synchronizer-park', pattern: /^\s*-\s+parking to wait for\s+<(?<lockId>0x[0-9a-f]+)>\s+\((?<lockType>[^)]+)\)/i },
     { kind: 'monitor', pattern: /^\s*-\s+locked <(?<lockId>0x[0-9a-f]+)>\s+\((?<lockType>[^)]+)\)/i },
@@ -74,12 +76,18 @@ function occurrencesForThread(thread, sourceLines) {
             const definition = LINE_PATTERNS.find((candidate) => candidate.pattern.test(text));
             if (definition) {
                 match = text.match(definition.pattern);
-                kind = definition.kind;
+                kind = definition.kind === 'monitor-relock' ? relockKind(thread) : definition.kind;
             }
         }
         const modern = parseModernLockLine(text);
         if (modern) { match = { groups: modern }; kind = modern.kind; }
         if (!match?.groups || !kind) continue;
+        if (kind === 'monitor') {
+            // The only line that names a monitor released by a compiled Object.wait().
+            const released = thread.waitingLocks?.find(lock => lock.inferredFromWait
+                && normalizedLockId(lock.lockId) === normalizedLockId(match.groups.lockId));
+            if (released) kind = released.kind;
+        }
         if (kind === 'monitor' && Array.isArray(thread.heldLocks)
             && !thread.heldLocks.some(lock => normalizedLockId(lock.lockId) === normalizedLockId(match.groups.lockId))) continue;
         occurrences.push({

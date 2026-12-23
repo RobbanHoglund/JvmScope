@@ -1,0 +1,11 @@
+import java.nio.channels.*; import java.util.concurrent.*;
+public class Sel {
+  public static void main(String[] a) throws Exception {
+    Selector s=Selector.open(); Thread t=new Thread(()->{ try{ s.select(); }catch(Exception e){} },"selector-thread"); t.start();
+    ThreadPoolExecutor p=(ThreadPoolExecutor)Executors.newFixedThreadPool(2); for(int i=0;i<2;i++) p.submit(()->{}); 
+    ScheduledExecutorService q=Executors.newScheduledThreadPool(1); q.schedule(()->{},1,TimeUnit.MILLISECONDS);
+    ExecutorService c=Executors.newCachedThreadPool(); c.submit(()->{});
+    java.util.Timer tm=new java.util.Timer("idle-timer"); tm.schedule(new java.util.TimerTask(){public void run(){}},1);
+    Thread.sleep(600);
+    new ProcessBuilder("jcmd",""+ProcessHandle.current().pid(),"Thread.print","-l").redirectOutput(new java.io.File(a[0])).start().waitFor(); System.exit(0);
+  } }

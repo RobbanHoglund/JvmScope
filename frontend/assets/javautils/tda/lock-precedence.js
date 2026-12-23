@@ -6,6 +6,7 @@
  * time or uninterrupted ownership, so this module preserves that distinction.
  */
 
+import { isLockAcquisitionPark } from './generic-classification.js';
 import { canCompareThreadCollections } from './snapshot-quality.js';
 import { threadComparisonInterval } from './time-quality.js';
 
@@ -105,13 +106,16 @@ function annotateDumpRelationships(threads) {
             ownersByLockId.get(id).push({ thread, lock });
         }
         for (const lock of Array.isArray(thread?.waitingLocks) ? thread.waitingLocks : []) {
-            if (isContendedWait(lock) && text(lock.lockId)) waiters.push({ thread, lock: lockObservation(lock) });
+            if (isContendedWait(lock) && text(lock.lockId)) waiters.push({ thread, lock: lockObservation(lock), ownerReported: lock.ownerJvmId != null });
         }
     }
 
     const waitersByOwnerLock = new Map();
     for (const waiter of waiters) {
         const owners = ownersByLockId.get(normalized(waiter.lock.lockId)) || [];
+        // Idle pool workers, latches and conditions park without competing for a lock.
+        if (waiter.lock.kind === 'synchronizer-park' && !owners.length && !waiter.ownerReported
+            && !isLockAcquisitionPark(waiter.thread)) continue;
         const ownerSourceKeys = [...new Set(owners.map(({ thread }) => thread.sourceKey).filter(Boolean))].sort();
         const ownerResolution = ownerSourceKeys.length === 1
             ? 'unique-observed-owner'
