@@ -15,14 +15,15 @@ function lockKey(lock) {
  */
 export function createContentionRule(threads) {
     const held = (threads || []).flatMap(thread => Array.isArray(thread?.heldLocks) ? thread.heldLocks : []);
-    const heldIds = new Set(held.map(lockKey));
+    // Holding the monitor of an object does not keep anyone parked on that object.
+    const ownedIds = new Set(held.filter(lock => lock?.kind !== 'monitor').map(lockKey));
     // Only exclusive locks are listed as owned, so the type is a lock everywhere in the snapshot.
     const ownableTypes = new Set(held.filter(lock => lock?.kind === 'ownable-synchronizer' && lock.lockType)
         .map(lock => lock.lockType));
     return (thread, lock) => {
         if (lock?.kind === 'monitor-enter') return true;
         if (lock?.kind !== 'synchronizer-park') return false;
-        return heldIds.has(lockKey(lock)) || lock.ownerJvmId != null
+        return ownedIds.has(lockKey(lock)) || lock.ownerJvmId != null
             || ownableTypes.has(lock.lockType) || LOCK_TYPE.test(lock.lockType || '')
             || isLockAcquisitionPark(thread);
     };

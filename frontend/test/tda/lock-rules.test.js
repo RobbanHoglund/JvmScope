@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { analyzeThreadDumpData } from '../../assets/javautils/tda/analysis.js';
+import { buildThreadDependencyGraph } from '../../assets/javautils/tda/dependency-graph.js';
 import { createContentionRule } from '../../assets/javautils/tda/lock-contention.js';
 import { createLockComparison } from '../../assets/javautils/tda/lock-continuity.js';
 
@@ -31,6 +32,21 @@ test('ownership elsewhere in the snapshot identifies a custom lock', () => {
     assert.equal(owns('0xA', 'a example.Lock$Sync')(parked, park('a example.Lock$Sync')), true, 'this lock is owned');
     assert.equal(owns('0xb', 'a example.Lock$Sync')(parked, park('a example.Lock$Sync')), true, 'another lock of the same type is owned');
     assert.equal(owns('0xb', 'a example.Other')(parked, park('a example.Lock$Sync')), false);
+});
+
+test('parking on an object whose monitor is held is not a dependency on the holder', () => {
+    const [dump] = analyzeThreadDumpData([
+        'Full thread dump OpenJDK 64-Bit Server VM (27 mixed mode):', '',
+        '"gate" #1 [1] prio=5 os_prio=0 cpu=1.00ms elapsed=1.00s tid=0x0000000000000001 nid=1 waiting on condition  [0x0000000000001000]',
+        '   java.lang.Thread.State: WAITING (parking)', '\tat jdk.internal.misc.Unsafe.park(java.base@27/Native Method)',
+        '\t- parking to wait for  <0x00000000000000a1> (a example.Gate)', '\tat java.util.concurrent.locks.LockSupport.park(java.base@27/LockSupport.java:1)',
+        '\tat example.Gate.run(Gate.java:1)', '\t- locked <0x00000000000000a1> (a example.Gate)', '',
+    ].join('\n')).parsedDumps;
+    const graph = buildThreadDependencyGraph(dump.threads, dump.deadlocks);
+    assert.deepEqual(dump.threads[0].heldLocks.map(held => held.kind), ['monitor'], 'the monitor is still held');
+    assert.deepEqual(dump.contentionChains, []);
+    assert.deepEqual([graph.dependencyEdges, graph.observedCycles], [[], []]);
+    assert.equal(dump.threads[0].lockAssessment.tier, 'confirmed-hold');
 });
 
 const lock = (lockId, lockType = 'a java.lang.Object') => ({ lockId, lockType, kind: 'monitor' });
