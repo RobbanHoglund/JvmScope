@@ -38,7 +38,13 @@ export async function startPagesServer(directory = pagesOutput, { base = default
     });
     await new Promise((accept, reject) => { server.once('error',reject); server.listen(port,'127.0.0.1',accept); });
     return { url:`http://127.0.0.1:${server.address().port}`, base,
-        async stop() { await new Promise((accept, reject) => server.close(error => error ? reject(error) : accept())); } };
+        async stop() {
+            await new Promise((accept, reject) => {
+                server.close(error => error ? reject(error) : accept());
+                // Browsers can hold an unused connection that close() would wait for.
+                server.closeAllConnections();
+            });
+        } };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
