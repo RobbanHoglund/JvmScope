@@ -1,0 +1,13 @@
+import java.util.concurrent.locks.LockSupport;
+// HotSpot prints thread names verbatim, so a line break in a name splits the header.
+public class LineBreakName {
+  static final Object JOB = new Object(); static volatile long sink;
+  static void start(String name, Runnable body) { Thread t = new Thread(body, name); t.setDaemon(true); t.start(); }
+  public static void main(String[] args) throws Exception {
+    start("before", LockSupport::park);
+    start("order\n4711 worker", () -> { synchronized (JOB) { while (true) sink++; } });
+    Thread.sleep(300);
+    start("after", () -> { synchronized (JOB) { sink++; } });
+    Thread.sleep(300); System.out.println("ready"); Thread.sleep(30000);
+  }
+}

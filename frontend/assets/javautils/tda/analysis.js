@@ -11,7 +11,7 @@ import { annotateThreadChanges } from './changes.js';
 import { analyzeClassInitialization } from './class-initialization.js';
 import { createRunnableCpuThresholds, evaluateAllocationRate, evaluateMeasuredCpu, evaluateRunnableCpu, getRunnableCpuThresholdProfile, isPossibleLivelockCandidate, isPossibleStarvationCandidate } from './classification.js';
 import { diagnosticEvidenceFor } from './diagnostics.js';
-import { evaluateRuntimeStackPatterns, evaluateSelectorOrEventLoopPattern, evaluateSynchronizationPatterns, isGenericSelectorOrEventLoopThread } from './generic-classification.js';
+import { evaluateRuntimeStackPatterns, evaluateSelectorOrEventLoopPattern, evaluateSynchronizationPatterns, isEventLoopWaitingInCallback, isGenericSelectorOrEventLoopThread } from './generic-classification.js';
 import { correlateThreadsAcrossSnapshots } from './identity.js';
 import { createContentionRule } from './lock-contention.js';
 import { annotateLockPrecedence } from './lock-precedence.js';
@@ -1036,7 +1036,8 @@ function classifyThreadScenario(thread, cpuThresholds) {
     ) => {
         thread.scenarioKey = key;
         thread.scenarioLabel = label;
-        thread.scenarioReason = reason;
+        thread.scenarioReason = isEventLoopWaitingInCallback(thread)
+            ? `${reason}; this thread runs an event loop, which serves nothing else while it waits` : reason;
         thread.scenarioConfidence = confidence;
         thread.scenarioSeverity = severity;
         thread.scenarioEvidence = diagnosticEvidenceFor(key);

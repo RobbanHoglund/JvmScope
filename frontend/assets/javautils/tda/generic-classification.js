@@ -356,15 +356,38 @@ export function evaluateRuntimeStackPatterns(thread) {
     return rankedResult(candidates);
 }
 
+const EVENT_LOOP_FRAME = /(?:sun\.nio\.ch\.(?:(?:WE|E)?Poll|KQueue|Windows)SelectorImpl\.(?:doSelect|lockAndDoSelect)|java\.nio\.channels\.Selector\.select\(|io\.netty\.channel\.(?:nio\.NioEventLoop|epoll\.EpollEventLoop|kqueue\.KQueueEventLoop)\.(?:run|select|processSelectedKeys)\(|org\.eclipse\.jetty\.io\.ManagedSelector\.(?:select|doSelect|run)\()/;
+const EVENT_LOOP_INTERNAL_FRAME = /^(?:[^\s(]*\/)?(?:java|javax|jdk|sun|com\.sun|io\.netty|org\.eclipse\.jetty)\./;
+
+/**
+ * The loop frame stays at the bottom of the stack while the thread runs a
+ * callback, so its presence alone does not mean that the loop is selecting.
+ */
+function eventLoopActivity(thread) {
+    const frames = stackFrames(thread);
+    const loopFrames = matchingFrames(frames, EVENT_LOOP_FRAME);
+    const above = frames.slice(0, frames.findIndex(frame => EVENT_LOOP_FRAME.test(frame)));
+    // HotSpot reports a selecting platform thread as RUNNABLE. Only a virtual
+    // thread parks while it selects, in the JDK poller directly above the loop frame.
+    const waiting = ['BLOCKED', 'WAITING', 'TIMED_WAITING'].includes(thread?.javaState)
+        && above.length > 0 && !/(?:^|\/)sun\.nio\.ch\.Poller\./.test(above.at(-1));
+    return {
+        loopFrames,
+        waiting: loopFrames.length > 0 && waiting,
+        inCallback: loopFrames.length > 0 && (waiting || above.some(frame => !EVENT_LOOP_INTERNAL_FRAME.test(frame))),
+    };
+}
+
+/** True when a callback makes the event-loop thread itself wait. */
+export function isEventLoopWaitingInCallback(thread) {
+    return eventLoopActivity(thread).waiting;
+}
+
 /** Scores supported selector/event-loop frames without using thread names. */
 export function evaluateSelectorOrEventLoopPattern(thread) {
-    const frames = stackFrames(thread);
     const state = String(thread?.javaState || '');
-    const preciseFrames = matchingFrames(
-        frames,
-        /(?:sun\.nio\.ch\.(?:(?:WE|E)?Poll|KQueue|Windows)SelectorImpl\.(?:doSelect|lockAndDoSelect)|java\.nio\.channels\.Selector\.select\(|io\.netty\.channel\.(?:nio\.NioEventLoop|epoll\.EpollEventLoop|kqueue\.KQueueEventLoop)\.(?:run|select|processSelectedKeys)\(|org\.eclipse\.jetty\.io\.ManagedSelector\.(?:select|doSelect|run)\()/,
-    );
-    if (!preciseFrames.length) return null;
+    const { loopFrames: preciseFrames, inCallback } = eventLoopActivity(thread);
+    if (!preciseFrames.length || inCallback) return null;
 
     const signals = [signal('exact-library-frame', 'Fully qualified selector or event-loop frame', 75)];
     if (state === 'RUNNABLE') {

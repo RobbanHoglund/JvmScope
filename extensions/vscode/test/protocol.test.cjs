@@ -46,6 +46,14 @@ test('virtual filesystem inputs preserve selection order and reject binary or ov
     await assert.rejects(readSources(vscode, [uri('binary.txt')], 'tda'), /encoded data|encoding/);
 });
 
+test('UTF-16 captures from Windows PowerShell 5.1 are decoded, and other encodings name the file', async () => {
+    const bytes = Buffer.from('\uFEFFFull thread dump ✓\r\n', 'utf16le');
+    const read = value => readSources({ FileType: { Directory: 2 }, workspace: { textDocuments: [], fs: {
+        stat: async () => ({ type: 1, size: value.length }), readFile: async () => Uint8Array.from(value) } } }, [uri('dump.txt')], 'tda');
+    for (const value of [bytes, Buffer.from(bytes).swap16()]) assert.equal((await read(value))[0].text, 'Full thread dump ✓\r\n');
+    await assert.rejects(read(Buffer.from([0x81, 0x40])), /^Error: dump\.txt has an unsupported text encoding\. Save it as UTF-8 and try again\.$/);
+});
+
 test('a file growing after stat is checked again, and input errors do not yield partial imports', async () => {
     let reads = 0;
     const vscode = { FileType: { Directory: 2 }, workspace: { textDocuments: [], fs: {

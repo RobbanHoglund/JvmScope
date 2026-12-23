@@ -38,6 +38,14 @@ test('native file drops read bytes exactly once and prompt for an analyzer on em
     assert.deepEqual(h.errors, []);
 });
 
+test('a dropped UTF-16 capture is decoded like an imported file', async () => {
+    const h = host();
+    const item = { asFile: () => ({ name: 'dump.txt', data: async () => Buffer.from('\uFEFFJVM ✓', 'utf16le') }) };
+    await h.drop.handleDrop({ analyzer: 'tda' }, new Map([['files', item]]), token());
+    assert.deepEqual(h.calls[0][1], { sources: [{ name: 'dump.txt', text: 'JVM ✓' }] });
+    assert.deepEqual(h.errors, []);
+});
+
 test('invalid native drops fail atomically without hanging on the error notification', async () => {
     for (const [files, pattern] of [
         [[], /between 1 and 50/],

@@ -55,6 +55,13 @@ function validateRequest(message) {
     return message;
 }
 function sourceName(uri) { return uri.path.split('/').pop() || 'capture.txt'; }
+// Windows PowerShell 5.1 writes redirected output as UTF-16 with a byte-order mark.
+function decodeCapture(name, bytes) {
+    const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
+        : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
+    try { return new TextDecoder(encoding, { fatal: true }).decode(bytes); }
+    catch { throw new Error(`${name} has an unsupported text encoding. Save it as UTF-8 and try again.`); }
+}
 async function readSources(vscode, uris, analyzer, registerSource = null) {
     if (!Array.isArray(uris) || !uris.length || uris.length > MAX_FILES) throw new Error('Choose between 1 and 50 capture files.');
     if (analyzer === 'tls' && uris.length !== 1) throw new Error('Choose one TLS log at a time. Thread analysis supports multiple files.');
@@ -70,7 +77,7 @@ async function readSources(vscode, uris, analyzer, registerSource = null) {
             if (stat.size > MAX_BYTES - total) throw new Error('Selected captures exceed the 64 MiB import limit.');
             const bytes = await vscode.workspace.fs.readFile(uri);
             if (bytes.byteLength > MAX_BYTES - total) throw new Error('Selected captures exceed the 64 MiB import limit.');
-            content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+            content = decodeCapture(sourceName(uri), bytes);
         }
         total += Buffer.byteLength(content, 'utf8');
         if (total > MAX_BYTES) throw new Error('Selected captures exceed the 64 MiB import limit.');
@@ -79,4 +86,4 @@ async function readSources(vscode, uris, analyzer, registerSource = null) {
     }
     return sources;
 }
-module.exports = { MAX_BYTES, MAX_FILES, isMessage, validateRequest, readSources, validateDroppedUris, parseDroppedUris };
+module.exports = { MAX_BYTES, MAX_FILES, isMessage, validateRequest, decodeCapture, readSources, validateDroppedUris, parseDroppedUris };

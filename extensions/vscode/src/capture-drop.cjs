@@ -1,4 +1,4 @@
-const { MAX_BYTES, MAX_FILES, parseDroppedUris } = require('./protocol.cjs');
+const { MAX_BYTES, MAX_FILES, decodeCapture, parseDroppedUris } = require('./protocol.cjs');
 const analyzers = { tda: 'Java thread dumps', tls: 'Java TLS logs', gc: 'Java garbage collection' };
 
 // Native tree drops reach the extension directly, without a webview overlay or
@@ -37,7 +37,7 @@ class CaptureDropController {
                 if (token.isCancellationRequested) return;
                 total += bytes.byteLength;
                 if (total > MAX_BYTES) throw new Error('Selected captures exceed the 64 MiB import limit.');
-                sources.push({ name: file.name, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) });
+                sources.push({ name: file.name, text: decodeCapture(file.name, bytes) });
             }
             return await this.analyze(kind, { sources }, token);
         } catch (error) {

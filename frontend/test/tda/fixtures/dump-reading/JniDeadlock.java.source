@@ -1,0 +1,17 @@
+import java.lang.foreign.*; import java.lang.invoke.*; import java.util.concurrent.*;
+// All handles are linked up front, so no other native call can recycle the local reference between FindClass and NewGlobalRef.
+public class JniDeadlock {
+  static final Linker L=Linker.nativeLinker(); static final Arena A=Arena.global(); static final AddressLayout P=ValueLayout.ADDRESS; static final ValueLayout.OfInt I=ValueLayout.JAVA_INT;
+  static MemorySegment fn(MemorySegment e,int i){ return e.reinterpret(8).get(P,0).reinterpret(8L*300).getAtIndex(P,i); }
+  static MethodHandle getEnv,find,global,enter; static MemorySegment vm;
+  static MemorySegment env()throws Throwable{ var out=A.allocate(P); int rc=(int)getEnv.invokeExact(vm,out,0x00010008); if(rc!=0) throw new IllegalStateException("GetEnv "+rc); return out.get(P,0); }
+  static MemorySegment ref(MemorySegment e,MemorySegment n)throws Throwable{ return (MemorySegment)global.invokeExact(e,(MemorySegment)find.invokeExact(e,n)); }
+  public static void main(String[] a)throws Throwable{
+    var look=SymbolLookup.libraryLookup(System.getProperty("java.home")+"\\bin\\server\\jvm.dll",A); var vms=A.allocate(P); var n=A.allocate(I);
+    int r=(int)L.downcallHandle(look.find("JNI_GetCreatedJavaVMs").get(),FunctionDescriptor.of(I,P,I,P)).invokeExact(vms,1,n); vm=vms.get(P,0);
+    getEnv=L.downcallHandle(fn(vm,6),FunctionDescriptor.of(I,P,P,I)); var e=env(); find=L.downcallHandle(fn(e,6),FunctionDescriptor.of(P,P,P)); global=L.downcallHandle(fn(e,21),FunctionDescriptor.of(P,P,P)); enter=L.downcallHandle(fn(e,217),FunctionDescriptor.of(I,P,P));
+    var s=ref(e,A.allocateFrom("java/lang/String")); var i=ref(e,A.allocateFrom("java/lang/Integer")); var gate=new CyclicBarrier(2);
+    for(int k=0;k<2;k++){ var first=k==0?s:i; var second=k==0?i:s; var t=new Thread(()->{ try{ var v=env(); int x=(int)enter.invokeExact(v,first); System.out.println("holds String="+Thread.holdsLock(String.class)+" Integer="+Thread.holdsLock(Integer.class)); gate.await(); int y=(int)enter.invokeExact(v,second); }catch(Throwable z){ z.printStackTrace(); } },"jni-"+k); t.setDaemon(true); t.start(); }
+    Thread.sleep(1200); System.out.println("ready"); Thread.sleep(40000);
+  }
+}

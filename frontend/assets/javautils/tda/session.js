@@ -36,6 +36,7 @@ export function parseThreadDumpSession(sources = []) {
     const parserResult = { status, snapshots, warnings, diagnostics: {
         supportedThreadHeaders: sum('supportedThreadHeaders'), snapshots: snapshots.length,
         truncatedThreads: sum('truncatedThreads'), unparsedThreadHeaders: sum('unparsedThreadHeaders'),
+        interruptedThreadBlocks: sum('interruptedThreadBlocks'),
         headerOnlyVmThreads: sum('headerOnlyVmThreads'), incompleteSnapshots: sum('incompleteSnapshots'),
         skippedRecords: sum('skippedRecords'),
     } };

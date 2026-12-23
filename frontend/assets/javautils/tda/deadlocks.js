@@ -24,6 +24,7 @@ export function annotateDeadlocks(threads, cycles) {
         thread.deadlockHoldingLockType = null;
     }
     for (const cycle of cycles) {
+        if (!cycle.threads.length) warnings.push(`The participants of deadlock cycle ${cycle.id} could not be read from the JVM report.`);
         for (const item of cycle.threads) {
             const { waiter, owner } = resolveDeadlockParticipants(threads, item);
             item.sourceKey = waiter.thread?.sourceKey || null;
@@ -32,7 +33,8 @@ export function annotateDeadlocks(threads, cycles) {
             item.heldBySourceKey = owner.thread?.sourceKey || null;
             item.heldByMappingStatus = owner.status;
             if (!waiter.thread) warnings.push(`Deadlock thread "${item.threadName}" could not be mapped uniquely (${waiter.reason}).`);
-            if (!owner.thread) warnings.push(`Deadlock owner "${item.heldBy}" could not be mapped uniquely (${owner.reason}).`);
+            if (item.heldBy == null) warnings.push(`The deadlock owner that "${item.threadName}" waits for could not be read from the JVM report.`);
+            else if (!owner.thread) warnings.push(`Deadlock owner "${item.heldBy}" could not be mapped uniquely (${owner.reason}).`);
 
             if (waiter.thread) {
                 Object.assign(waiter.thread, {
