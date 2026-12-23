@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.1 — Accurate Lock Owners and Handshake Outcomes
+
+- Stop reporting idle threads as lock contention. Threads in `Object.wait()` on JDK 9–11, idle pool workers and latches no longer appear as blocked, and a monitor released by `Object.wait()` is no longer shown as held.
+- Keep garbage collector threads, including ZGC and Shenandoah workers, out of the CPU-hot application findings. Recognize Windows selector threads as event loops.
+- Draw thread relationship diagrams for large dumps in one pass, so the page stays responsive and links jump to the right diagram.
+- Correct TLS handshake outcomes and explain why a negotiated fact is missing from the log.
+
 ## 2.3.0 — TLS Negotiation and Post-Quantum Evidence
 
 - Inspect the selected TLS version, cipher suite, key-exchange group and server handshake signature. The inspector identifies hybrid ML-KEM groups and shows the observed authentication separately.
