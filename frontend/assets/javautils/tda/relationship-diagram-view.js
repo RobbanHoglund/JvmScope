@@ -8,9 +8,10 @@ export function createRelationshipDiagramsView() {
     let observer;
     let frame;
     let records = [];
-    function draw({ canvas, nodes, edges, closed, id }) {
+    function measure(record) {
+        const { canvas, nodes, closed } = record;
         const width = canvas.clientWidth;
-        if (!width || !canvas.getClientRects().length) return;
+        if (!width || !canvas.getClientRects().length) return [];
         const gutter = closed ? 48 : 12;
         const gap = 100;
         const maxColumns = closed ? Math.min(3, nodes.length / 2) : 3;
@@ -18,8 +19,9 @@ export function createRelationshipDiagramsView() {
         const columns = fits(maxColumns) ? maxColumns : closed && maxColumns >= 2 && fits(2) ? 2 : 1;
         const nodeWidth = Math.min(260, (width - gutter - 12 - (columns - 1) * gap) / columns);
         const left = gutter + Math.max(0, (width - gutter - 12 - columns * nodeWidth - (columns - 1) * gap) / 2);
-        for (const node of nodes) node.style.width = `${nodeWidth}px`;
-        const heights = nodes.map(node => node.offsetHeight);
+        return [{ ...record, width, gap, columns, nodeWidth, left }];
+    }
+    function place({ canvas, nodes, edges, closed, id, width, gap, columns, nodeWidth, left, heights }) {
         const rows = Math.ceil(nodes.length / columns);
         let top = 18;
         const positions = [];
@@ -63,18 +65,35 @@ export function createRelationshipDiagramsView() {
                     <text x="${lx}" y="${ly}"${rotate}>${escapeHtml(edge.label)}</text></g>`;
             }).join('');
     }
+    /** Read and write all diagrams in separate passes. Reading a size after a write
+     * makes the browser lay out the whole page again, once for each diagram. */
+    function draw() {
+        // After a resize, browsers can still report the old width inside a closed section.
+        // Any change to its content flow makes them measure it again; auto and 100% look the same.
+        const collapsed = records.filter(({ canvas }) => canvas.closest('details:not([open])'));
+        for (const { canvas } of collapsed) canvas.style.width = 'auto';
+        const layouts = records.flatMap(measure);
+        for (const { canvas } of collapsed) canvas.style.width = '';
+        for (const { nodes, nodeWidth } of layouts) for (const node of nodes) node.style.width = `${nodeWidth}px`;
+        for (const layout of layouts) layout.heights = layout.nodes.map(node => node.offsetHeight);
+        layouts.forEach(place);
+    }
     function schedule() {
         cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(() => records.forEach(draw));
+        frame = requestAnimationFrame(draw);
     }
     return {
         refresh(roots) {
             observer?.disconnect();
             cancelAnimationFrame(frame);
-            records = roots.filter(Boolean).flatMap(root => [...root.querySelectorAll('[data-relationship-diagram]')])
+            const panels = roots.filter(Boolean);
+            records = panels.flatMap(root => [...root.querySelectorAll('[data-relationship-diagram]')])
                 .map(canvas => ({ canvas, nodes: [...canvas.querySelectorAll('[data-rel-node]')],
                     edges: JSON.parse(canvas.dataset.edges), closed: canvas.dataset.closed === 'true', id: `rel-${++nextId}` }));
             observer = new ResizeObserver(schedule);
+            // Diagrams in a closed section report no new size, so follow the panels around them.
+            // Drawn before they open, they keep a search match or a jump in place.
+            panels.forEach(panel => observer.observe(panel));
             for (const { canvas, nodes } of records) {
                 observer.observe(canvas);
                 nodes.forEach(node => observer.observe(node));
