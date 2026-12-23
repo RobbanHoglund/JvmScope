@@ -10,8 +10,6 @@ export function createRelationshipDiagramsView() {
     let records = [];
     function measure(record) {
         const { canvas, nodes, closed } = record;
-        // The observer draws these when their section opens.
-        if (canvas.closest('details:not([open])')) return [];
         const width = canvas.clientWidth;
         if (!width || !canvas.getClientRects().length) return [];
         const gutter = closed ? 48 : 12;
@@ -70,7 +68,12 @@ export function createRelationshipDiagramsView() {
     /** Read and write all diagrams in separate passes. Reading a size after a write
      * makes the browser lay out the whole page again, once for each diagram. */
     function draw() {
+        // After a resize, browsers can still report the old width inside a closed section.
+        // Any change to its content flow makes them measure it again; auto and 100% look the same.
+        const collapsed = records.filter(({ canvas }) => canvas.closest('details:not([open])'));
+        for (const { canvas } of collapsed) canvas.style.width = 'auto';
         const layouts = records.flatMap(measure);
+        for (const { canvas } of collapsed) canvas.style.width = '';
         for (const { nodes, nodeWidth } of layouts) for (const node of nodes) node.style.width = `${nodeWidth}px`;
         for (const layout of layouts) layout.heights = layout.nodes.map(node => node.offsetHeight);
         layouts.forEach(place);
@@ -83,10 +86,14 @@ export function createRelationshipDiagramsView() {
         refresh(roots) {
             observer?.disconnect();
             cancelAnimationFrame(frame);
-            records = roots.filter(Boolean).flatMap(root => [...root.querySelectorAll('[data-relationship-diagram]')])
+            const panels = roots.filter(Boolean);
+            records = panels.flatMap(root => [...root.querySelectorAll('[data-relationship-diagram]')])
                 .map(canvas => ({ canvas, nodes: [...canvas.querySelectorAll('[data-rel-node]')],
                     edges: JSON.parse(canvas.dataset.edges), closed: canvas.dataset.closed === 'true', id: `rel-${++nextId}` }));
             observer = new ResizeObserver(schedule);
+            // Diagrams in a closed section report no new size, so follow the panels around them.
+            // Drawn before they open, they keep a search match or a jump in place.
+            panels.forEach(panel => observer.observe(panel));
             for (const { canvas, nodes } of records) {
                 observer.observe(canvas);
                 nodes.forEach(node => observer.observe(node));
