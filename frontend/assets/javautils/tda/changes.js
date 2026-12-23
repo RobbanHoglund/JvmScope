@@ -3,6 +3,7 @@ import {
     createRunnableCpuThresholds,
     RUNNABLE_CPU_THRESHOLDS,
 } from './classification.js';
+import { createLockComparison } from './lock-continuity.js';
 import { canCompareThreadCollections } from './snapshot-quality.js';
 import { normalizeStackFrame } from './parser.js';
 
@@ -12,21 +13,10 @@ function text(value) {
     return String(value ?? '').trim();
 }
 
-function canonicalLocks(thread, property) {
-    if (thread?.lockDataAvailable === false) return null;
-    const locks = thread?.[property];
-    if (!Array.isArray(locks)) return null;
-    return locks
-        .map((lock) => [
-            text(lock?.semantic),
-            text(lock?.lockId).toLowerCase(),
-            text(lock?.lockType),
-        ].join('|'))
-        .sort();
-}
-
-function equalArrays(left, right) {
-    return left.length === right.length && left.every((value, index) => value === right[index]);
+function comparableLocks(thread, property) {
+    // Without knowing which monitor Object.wait() released, neither list is complete.
+    if (thread?.lockDataAvailable === false || thread?.unresolvedReleasedMonitors?.length) return null;
+    return Array.isArray(thread?.[property]) ? thread[property] : null;
 }
 
 function addTextChange(changes, type, label, previousValue, currentValue) {
@@ -36,7 +26,7 @@ function addTextChange(changes, type, label, previousValue, currentValue) {
     changes.push({ type, label, previous, current });
 }
 
-function detectMaterialChanges(previous, current, cpuThresholds) {
+function detectMaterialChanges(previous, current, cpuThresholds, compareLocks) {
     const changes = [];
 
     addTextChange(changes, 'name', 'Thread name', previous.threadName, current.threadName);
@@ -58,9 +48,11 @@ function detectMaterialChanges(previous, current, cpuThresholds) {
     }
 
     for (const lockProperty of ['heldLocks', 'waitingLocks']) {
-        const previousLocks = canonicalLocks(previous, lockProperty);
-        const currentLocks = canonicalLocks(current, lockProperty);
-        if (previousLocks && currentLocks && !equalArrays(previousLocks, currentLocks)) {
+        const previousLocks = comparableLocks(previous, lockProperty);
+        const currentLocks = comparableLocks(current, lockProperty);
+        if (!previousLocks || !currentLocks) continue;
+        const { added, removed } = compareLocks(previousLocks, currentLocks);
+        if (added.length || removed.length) {
             changes.push({
                 type: lockProperty === 'heldLocks' ? 'held-locks' : 'waiting-locks',
                 label: lockProperty === 'heldLocks' ? 'Held locks' : 'Waiting locks',
@@ -197,6 +189,7 @@ export function annotateThreadChanges(dumps, series, {
         const previousBySourceKey = new Map(
             previousThreads.map((thread) => [thread.sourceKey, { dumpIndex: previousDump.index ?? dumpPosition - 1, thread }]),
         );
+        const compareLocks = createLockComparison(previousThreads, threads);
         const claimedPreviousSourceKeys = new Set();
         let newCount = 0;
         let continuedCount = 0;
@@ -228,7 +221,7 @@ export function annotateThreadChanges(dumps, series, {
             }
 
             claimedPreviousSourceKeys.add(previous.thread.sourceKey);
-            const changes = collectionReliable ? detectMaterialChanges(previous.thread, thread, activeCpuThresholds) : [];
+            const changes = collectionReliable ? detectMaterialChanges(previous.thread, thread, activeCpuThresholds, compareLocks) : [];
             thread.snapshotChange = changeRecord('continued', thread, previous, changes);
             continuedCount += 1;
             diagnostics.continuedThreads += 1;

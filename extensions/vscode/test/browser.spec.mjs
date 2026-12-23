@@ -113,7 +113,8 @@ const test=base.extend({
         }});
         ai.ai.dispose(); if(ai.ai.job)await ai.ai.job;
         reports.view.dispose();for(const resultPage of reportPages)await resultPage.close();
-        await new Promise(resolve=>server.close(resolve));
+        // Chromium sometimes opens a connection that it never uses, and close() waits for it.
+        await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});
         expect(errors).toEqual([]);expect(violations).toEqual([]);
     },
 });

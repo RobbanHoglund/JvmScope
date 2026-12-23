@@ -1104,15 +1104,19 @@ class ThreadDependencyGraphView {
 
         if (!this.visibleNodes.length) {
             this.clearGraph({ resetProjectionMeta: false });
+            this.root.classList.add('has-small-projection');
+            const uncontended = this.options.scope === 'contention' && !this.model.metrics.contendedLockCount;
             let scopeLabel = this.options.scope === 'deadlock'
                 ? 'No confirmed deadlock nodes exist in this snapshot.'
-                : 'No nodes match the selected graph scope and relation filters.';
+                : uncontended
+                    ? 'No thread competes for a lock in this snapshot.'
+                    : 'No nodes match the selected graph scope and relation filters.';
             if (this.options.view === 'dependency' && !this.model.metrics.dependencyCount) {
                 scopeLabel = this.model.metrics.unresolvedWaitCount
                     ? `No owner-resolved thread dependencies were observed. ${this.model.metrics.unresolvedWaitCount} waits have no owner in this snapshot; use Resource map → Contention overview to inspect them.`
                     : 'No owner-resolved thread dependencies were observed in this snapshot.';
             }
-            this.showEmpty(scopeLabel);
+            this.showEmpty(scopeLabel, uncontended && this.options.view === 'resource' ? this.model.metrics.awaitRelationCount : 0);
             this.renderInspector();
             this.syncControlState();
             return;
@@ -1256,7 +1260,7 @@ class ThreadDependencyGraphView {
             .attr('x', (node) => this.nodeLabelPosition(node).x)
             .attr('y', (node) => this.nodeLabelPosition(node).y)
             .attr('text-anchor', (node) => this.nodeLabelPosition(node).anchor)
-            .text((node) => this.isFlowResource(node)
+            .text((node) => this.isFlowResource(node) && node.waiterIds.length
                 ? `${nodeLabel(node)} · ${node._visibleWaiterCount ?? node.waiterIds.length}/${node.waiterIds.length} W`
                 : nodeLabel(node));
         this.nodeSelection.select('.dependency-graph-node-sub-label')
@@ -1379,7 +1383,7 @@ class ThreadDependencyGraphView {
             const compactedWaiters = node._hiddenWaiterCount || 0;
             const waiterText = compactedWaiters
                 ? `${visibleWaiters} of ${node.waiterIds.length} waiters visible`
-                : `${node.waiterIds.length} waiters`;
+                : [`${node.waiterIds.length} waiters`, node.awaiterIds.length && `${node.awaiterIds.length} waiting for a notification`].filter(Boolean).join('; ');
             const ownerText = ownerNotObserved(node) ? 'owner not observed' : `${node.ownerIds.length} owners`;
             return node.resourceKind === 'class-initialization'
                 ? `Class initialization for ${node.className || node.label}; ${ownerNotObserved(node) ? 'initializer not observed' : `${node.ownerIds.length} initializer`}; ${waiterText}`
@@ -2643,9 +2647,21 @@ class ThreadDependencyGraphView {
             .attr('height', Math.max(1, bottomRight[1] - topLeft[1]));
     }
 
-    showEmpty(message) {
+    showEmpty(message, otherWaitCount = 0) {
         if (!this.elements.empty) return;
         this.elements.empty.textContent = message;
+        if (otherWaitCount) {
+            // Conditions, latches, idle workers and Object.wait() are notifications, which the overview leaves out.
+            const showWaits = createElement('button', 'btn btn-sm', `Show other waits (${otherWaitCount})`);
+            showWaits.type = 'button';
+            showWaits.addEventListener('click', () => {
+                this.options.scope = 'connected';
+                this.options.showAwaits = true;
+                this.rebuildProjection({ fit: true });
+                this.elements.stage?.focus({ preventScroll: true });
+            });
+            this.elements.empty.append(showWaits);
+        }
         this.elements.empty.classList.remove('hidden');
     }
 

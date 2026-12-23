@@ -43,16 +43,17 @@ test('JDK 28 EA file example shows measured CPU and missing virtual CPU side by 
     await page.locator('#jumpToGraph').click();
     const graph = page.locator('#dependencyGraphPanel');
     const graphStage = graph.locator('#dependencyGraphStage');
-    await expect(graph.locator('#dependencyGraphMetrics')).toContainText('2 waits without an observed owner');
+    // A latch and an idle ForkJoinPool worker have no owner to observe, so they are not contention.
+    await expect(graph.locator('#dependencyGraphMetrics')).toContainText('0 contended resources');
+    await expect(graph.locator('#dependencyGraphMetrics')).toContainText('0 waits without an observed owner');
     await expect(graph.locator('#dependencyGraphSubtitle')).toContainText('0 thread-to-thread dependencies');
-    const ownerLabels = graphStage.locator('.dependency-graph-node-sub-label').filter({
-        hasText: 'Synchronizer · Owner not observed',
-    });
-    await expect(ownerLabels).toHaveCount(2);
-    for (const label of await ownerLabels.all()) await expect(label).toBeVisible();
+    await expect(graphStage).toContainText('No thread competes for a lock in this snapshot.');
     expect((await graphStage.boundingBox()).height).toBeLessThan(360);
+    await graphStage.getByRole('button', { name: 'Show other waits (4)' }).click();
+    await expect(graphStage.locator('.dependency-graph-node-lock')).toHaveCount(4);
+    await expect(graphStage.locator('.dependency-graph-node-sub-label').filter({ hasText: 'Owner not observed' })).toHaveCount(0);
     await expect(graphStage.locator('.dependency-graph-edge-hold')).toHaveCount(0);
-    const latch = graphStage.getByRole('button', { name: /CountDownLatch\$Sync@682a0b20; owner not observed/ });
+    const latch = graphStage.getByRole('button', { name: /CountDownLatch\$Sync@682a0b20; 0 owners; 0 waiters; 1 waiting for a notification/ });
     await latch.focus();
     await page.keyboard.press('Enter');
     await expect(graph.locator('#dependencyGraphInspector')).toContainText('java.util.concurrent.CountDownLatch$Sync@682a0b20');

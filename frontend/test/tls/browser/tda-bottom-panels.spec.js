@@ -61,8 +61,10 @@ test('TDA graph overview discloses omitted waits and keeps wait and hold edges d
     await metrics.getByRole('button', { name: 'Show all matching contention' }).click();
     await expect(page.locator('#dependencyGraphDensity')).toHaveValue('complete');
     await expect(metrics).not.toContainText('Hidden by density');
-    await expect(page.locator('.dependency-graph-node-lock')).toHaveCount(10);
-    await expect(page.locator('.dependency-graph-edge-wait, .dependency-graph-edge-park, .dependency-graph-edge-class-init-wait')).toHaveCount(28);
+    // Seven more threads only park: six in LockSupport.park(this) and one for a
+    // CompletableFuture. Nobody owns those two objects, so they are not contention.
+    await expect(page.locator('.dependency-graph-node-lock')).toHaveCount(8);
+    await expect(page.locator('.dependency-graph-edge-wait, .dependency-graph-edge-park, .dependency-graph-edge-class-init-wait')).toHaveCount(21);
     await page.locator('#dependencyGraphSearch').fill('lambda$daemon$0');
     await expect(page.locator('#dependencyGraphSearchCount')).not.toHaveText('0 matches');
 });

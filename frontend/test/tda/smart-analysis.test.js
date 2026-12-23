@@ -115,7 +115,7 @@ test('reports a stalled class initializer with all initializer and waiter thread
 
 test('separates an inferred lock bottleneck from observed contention effects', () => {
     const owner = thread(1, 'owner', {
-        heldLocks: [{ lockId: '0xlock', kind: 'monitor' }],
+        heldLocks: [{ lockId: '0xlock', kind: 'ownable-synchronizer' }],
         blockedWaiterCount: 3,
         findings: [{
             key: 'likely-lock-bottleneck',

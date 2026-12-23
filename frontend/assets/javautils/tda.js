@@ -3482,6 +3482,8 @@ function renderLockAssessmentCard(thread) {
             `Appeared at current endpoint: ${lock.lockId || '—'}`)),
         ...((transitions.noLongerObservedSincePrevious || []).map((lock) =>
             `No longer observed at current endpoint: ${lock.lockId || '—'}`)),
+        ...((transitions.relocatedSincePrevious || []).map(({ previous, current }) =>
+            `Same lock type at a new address: ${previous.lockId} → ${current.lockId}. Garbage collection can move a lock, so this can be the same one.`)),
     ];
     const blockerLines = (assessment.likelyBlockers || []).map((blocker) =>
         `${blocker.lockId || '—'}: ${blocker.waiterCount} observed waiter(s)`);

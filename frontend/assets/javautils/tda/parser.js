@@ -25,7 +25,8 @@ const THREAD_HEADER_CARRIER =
     /^"(?<threadName>[^"]+)"\s+#(?<jvmId>\d+)\s+\[(?<nativeIdDec>\d+)\]\s+(?<daemon>daemon\s+)?prio=(?<prio>-?\d+)\s+os_prio=(?<osPrio>-?\d+)\s+cpu=(?<cpu>[0-9.]+)(?<cpuUnit>ms|s)\s+elapsed=(?<elapsed>[0-9.]+)(?<elapsedUnit>ms|s)(?:\s+(?!tid=)[^\s]+)*\s+tid=(?<tid>0x[0-9a-fA-F]+)\s+\[(?<stackPtr>0x[0-9a-fA-F]+)\]\s*$/;
 const JAVA_STATE = /^\s*java\.lang\.Thread\.State:\s*(?<state>[A-Z_]+)(?:\s*\((?<detail>[^)]+)\))?/;
 const AT_LINE = /^\s*at\s+(.+)$/;
-const WAITING_TO_LOCK_LINE = /^\s*-\s+(?:waiting to lock|waiting to re-lock in wait\(\)) <(?<lockId>0x[0-9a-fA-F]+)>\s+\((?<lockType>[^)]+)\)/;
+const WAITING_TO_LOCK_LINE = /^\s*-\s+(?<action>waiting to lock|waiting to re-lock in wait\(\)) <(?<lockId>0x[0-9a-fA-F]+)>\s+\((?<lockType>[^)]+)\)/;
+const OBJECT_WAIT_FRAME = /^(?:[^\s(]*\/)?java\.lang\.Object\.wait0?\(/;
 const WAITING_ON_LINE = /^\s*-\s+waiting on <(?<lockId>0x[0-9a-fA-F]+)>\s+\((?<lockType>[^)]+)\)/;
 const PARKING_TO_WAIT_FOR_LINE = /^\s*-\s+parking to wait for\s+<(?<lockId>0x[0-9a-fA-F]+)>\s+\((?<lockType>[^)]+)\)/;
 const CLASS_INITIALIZATION_MONITOR_LINE =
@@ -83,6 +84,33 @@ export function parseBytes(value) {
     return Math.round(amount * scale);
 }
 
+// JDK 9-11 print 'waiting to re-lock in wait()' for every monitor released by
+// Object.wait(), also while the thread still waits for a notification. It
+// competes for the monitor only after leaving the WAITING state.
+export function relockKind(thread) {
+    return ['WAITING', 'TIMED_WAITING'].includes(thread?.javaState) ? 'monitor-wait' : 'monitor-enter';
+}
+
+// A JIT-compiled Object.wait() has no locals, so HotSpot cannot name the monitor
+// ('<no object reference available>', or no line at all before JDK 9). The frames
+// below still say '- locked' although exactly one of those monitors is released.
+function resolveReleasedMonitor(thread) {
+    thread.unresolvedReleasedMonitors = [];
+    if (!['WAITING', 'TIMED_WAITING', 'BLOCKED'].includes(thread.javaState)
+        || !OBJECT_WAIT_FRAME.test(thread.topFrame || '')
+        || thread.waitingLocks.some(lock => lock.kind.startsWith('monitor-'))) return;
+    const listed = [...new Map(thread.lockedMonitors.map(lock => [lock.lockId.toLowerCase(), lock])).values()];
+    if (listed.length === 1) {
+        const released = { ...listed[0], kind: relockKind(thread), inferredFromWait: true };
+        thread.waitingLocks.push(released);
+        if (released.kind === 'monitor-enter') thread.waitingToLock = released;
+    } else if (listed.length > 1) {
+        // The dump does not say which one was released, so claim neither hold.
+        thread.unresolvedReleasedMonitors = listed;
+        thread.lockedMonitors = [];
+    }
+}
+
 function extractThreadLocks(thread) {
     thread.waitingToLock = null;
     thread.lockedMonitors = [];
@@ -123,9 +151,9 @@ function extractThreadLocks(thread) {
             const waitingLock = {
                 lockId: waitingMatch.groups.lockId,
                 lockType: waitingMatch.groups.lockType,
-                kind: 'monitor-enter',
+                kind: waitingMatch.groups.action === 'waiting to lock' ? 'monitor-enter' : relockKind(thread),
             };
-            thread.waitingToLock = waitingLock;
+            if (waitingLock.kind === 'monitor-enter') thread.waitingToLock = waitingLock;
             thread.waitingLocks.push(waitingLock);
             continue;
         }
@@ -160,6 +188,10 @@ function extractThreadLocks(thread) {
         }
     }
 
+    resolveReleasedMonitor(thread);
+    // JDK 9-11 print the same Object.wait monitor in more than one frame.
+    thread.waitingLocks = [...new Map(thread.waitingLocks
+        .map(lock => [`${lock.kind}|${lock.lockId.toLowerCase()}`, lock])).values()];
     // HotSpot may still print lexical '- locked' frames for the monitor released
     // by Object.wait(), including while the thread is blocked re-acquiring it.
     const unownedMonitors = new Set(thread.waitingLocks

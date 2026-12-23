@@ -11,6 +11,7 @@
  */
 
 import { resolveDeadlockParticipants } from './deadlocks.js';
+import { createContentionRule } from './lock-contention.js';
 
 function text(value) {
     return value == null ? '' : String(value).trim();
@@ -57,14 +58,10 @@ function lockResourceKind(kinds) {
     return 'monitor';
 }
 
-function relationTypeForWait(lock) {
-    if (lock?.kind === 'synchronizer-park') return 'park';
-    if (lock?.kind === 'monitor-wait') return 'await';
-    return 'wait';
-}
-
-function isContendedWait(lock) {
-    return lock?.kind === 'monitor-enter' || lock?.kind === 'synchronizer-park';
+function relationTypeForWait(lock, contended = lock?.kind !== 'monitor-wait') {
+    // Object.wait(), conditions, latches and idle workers wait for a signal, not for an owner.
+    if (!contended) return 'await';
+    return lock?.kind === 'synchronizer-park' ? 'park' : 'wait';
 }
 
 function createThreadNode(thread, index) {
@@ -413,6 +410,7 @@ export function buildThreadDependencyGraph(threads, deadlocks = []) {
     const threadNodeByThread = new Map(threadNodes.map((node) => [node.rawThread, node]));
     const threadNodeById = new Map(threadNodes.map((node) => [node.id, node]));
 
+    const competesForLock = createContentionRule(normalizedThreads);
     const lockNodesByIdentity = new Map();
     const resourceEdgesById = new Map();
     const ownersByLockIdentity = new Map();
@@ -555,10 +553,11 @@ export function buildThreadDependencyGraph(threads, deadlocks = []) {
             const lockNode = getOrCreateLock(lockNodesByIdentity, lock);
             if (!lockNode) continue;
             const identity = lockIdentity(lock);
-            const relationType = relationTypeForWait(lock);
             const deadlocked = Boolean(
                 node.deadlocked && graphResourceIdentity(thread?.deadlockWaitingLockId) === identity,
             );
+            const contended = lock.kind !== 'monitor-wait' && (deadlocked || competesForLock(thread, lock));
+            const relationType = relationTypeForWait(lock, contended);
 
             pushUnique(node.waitingLockIds, lockNode.id);
             if (relationType === 'await') pushUnique(lockNode.awaiterIds, node.id);
@@ -578,7 +577,7 @@ export function buildThreadDependencyGraph(threads, deadlocks = []) {
                 confirmedDeadlock: deadlocked,
             });
 
-            if (!isContendedWait(lock)) continue;
+            if (!contended) continue;
             const owners = ownersByLockIdentity.get(identity) || [];
             for (const owner of owners) {
                 addDependencyObservation(dependencyByPair, {
