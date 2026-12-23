@@ -3,6 +3,8 @@
 ## 2.3.1 — Accurate Lock Owners and Handshake Outcomes
 
 - Stop reporting idle threads as lock contention. Threads in `Object.wait()` on JDK 9–11, idle pool workers and latches no longer appear as blocked, and a monitor released by `Object.wait()` is no longer shown as held.
+- Count contended locks the same way in the lock list, the dependency map and the raw dump. An application with only idle threads now shows none.
+- Do not mark a thread as changed only because garbage collection moved a lock to a new address. The lock evidence says when that may have happened.
 - Keep garbage collector threads, including ZGC and Shenandoah workers, out of the CPU-hot application findings. Recognize Windows selector threads as event loops.
 - Draw thread relationship diagrams for large dumps in one pass, so the page stays responsive and links jump to the right diagram.
 - Correct TLS handshake outcomes and explain why a negotiated fact is missing from the log.

@@ -89,6 +89,20 @@ test('idle pool workers are not lock contention, and a Windows selector is an ev
     }
     assert.deepEqual(dump.contentionChains, []);
     assert.equal(named(dump, 'selector-thread').scenarioKey, 'selector-event-loop');
+
+    const graph = buildThreadDependencyGraph(dump.threads, dump.deadlocks);
+    assert.equal(graph.metrics.contendedLockCount, 0);
+    assert.equal(graph.metrics.unresolvedWaitCount, 0);
+    const pools = graph.lockNodes.filter(node => node.lockType.includes('ConditionObject') || node.lockType.includes('SynchronousQueue'));
+    assert.equal(pools.flatMap(node => node.awaiterIds).length, 4, 'the waits stay available as notifications');
+
+    const raw = buildRawDumpModel({ rawText: dump.rawText, threads: dump.threads });
+    assert.equal(raw.counts.problems, 0);
+    assert.equal(raw.counts.contendedWaiters, 0);
+    assert.equal(raw.counts.unresolved, 0);
+    const listed = filter => filterRawDumpThreadBlocks(raw, filter).filter(block => workers.includes(block.thread)).length;
+    assert.equal(listed('synchronizerWait'), 4);
+    assert.equal(listed('notificationWait'), 4);
 });
 
 test('a park stays contention when it acquires a lock or the JVM reports an owner', () => {

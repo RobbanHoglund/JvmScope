@@ -1,7 +1,6 @@
 import { parseModernLockLine } from './dump-to-file.js';
+import { createContentionRule } from './lock-contention.js';
 import { relockKind } from './parser.js';
-
-const CONTENDED_WAIT_KINDS = new Set(['monitor-enter', 'synchronizer-park']);
 
 export const RAW_DUMP_FILTERS = Object.freeze({
     everything: 'Everything',
@@ -124,6 +123,18 @@ function resourceCategory(kinds) {
     return synchronizer ? 'synchronizer' : 'monitor';
 }
 
+/** Marks waits that compete for a lock; other parks are listed with the notification waits. */
+function markContendedWaits(threads, occurrences) {
+    const competesForLock = createContentionRule(threads);
+    const threadBySourceKey = new Map(threads.map((thread) => [thread.sourceKey, thread]));
+    for (const occurrence of occurrences) {
+        const thread = threadBySourceKey.get(occurrence.sourceKey);
+        const parsed = thread?.waitingLocks?.find((lock) => lock.kind === occurrence.kind
+            && normalizedLockId(lock.lockId) === occurrence.normalizedLockId);
+        occurrence.contended = competesForLock(thread, parsed || occurrence);
+    }
+}
+
 function buildLockIndex(threads, occurrences) {
     const locks = new Map();
     const threadBySourceKey = new Map(threads.map((thread) => [thread.sourceKey, thread]));
@@ -148,8 +159,8 @@ function buildLockIndex(threads, occurrences) {
         if (!lock.lockType && occurrence.lockType) lock.lockType = occurrence.lockType;
         const thread = threadBySourceKey.get(occurrence.sourceKey);
         if (occurrence.kind === 'monitor' || occurrence.kind === 'ownable-synchronizer') lock.owners.push(thread);
-        else if (CONTENDED_WAIT_KINDS.has(occurrence.kind)) lock.contendedWaiters.push(thread);
-        else if (occurrence.kind === 'monitor-wait') lock.notificationWaiters.push(thread);
+        else if (occurrence.contended) lock.contendedWaiters.push(thread);
+        else lock.notificationWaiters.push(thread);
     }
     for (const lock of locks.values()) {
         lock.owners = uniqueBySourceKey(lock.owners);
@@ -168,14 +179,15 @@ function buildThreadBlock(thread, sourceLines, threadOccurrences, lockIndex) {
     const heldSynchronizers = threadOccurrences.filter((item) => item.kind === 'ownable-synchronizer');
     const monitorEntryWaits = threadOccurrences.filter((item) => item.kind === 'monitor-enter');
     const synchronizerWaits = threadOccurrences.filter((item) => item.kind === 'synchronizer-park');
-    const notificationWaits = threadOccurrences.filter((item) => item.kind === 'monitor-wait');
+    const notificationWaits = threadOccurrences.filter((item) => item.kind === 'monitor-wait'
+        || (item.kind === 'synchronizer-park' && !item.contended));
     const classInitializationWaits = threadOccurrences
         .filter((item) => item.kind === 'class-initialization-wait');
     const classInitializationRelations = Array.isArray(thread?.classInitializationChains)
         ? thread.classInitializationChains : [];
     const classInitializationInitializer = classInitializationRelations
         .some((entry) => entry?.role === 'initializer');
-    const contendedWaits = [...monitorEntryWaits, ...synchronizerWaits];
+    const contendedWaits = [...monitorEntryWaits, ...synchronizerWaits.filter((item) => item.contended)];
     const heldResources = [...heldMonitors, ...heldSynchronizers];
     const unresolvedWaits = contendedWaits.filter((wait) => lockIndex.get(wait.normalizedLockId)?.unresolved);
     const blockedWaiterSourceKeys = new Set();
@@ -305,6 +317,7 @@ export function buildRawDumpModel({ rawText = '', threads = [] } = {}) {
     const classInitializationOccurrences = validThreads
         .flatMap((thread) => classInitializationOccurrencesForThread(thread, sourceLines));
     const occurrences = [...lockOccurrences, ...classInitializationOccurrences];
+    markContendedWaits(validThreads, lockOccurrences);
     const lockIndex = buildLockIndex(validThreads, lockOccurrences);
     const occurrencesBySourceKey = new Map();
     for (const occurrence of occurrences) {

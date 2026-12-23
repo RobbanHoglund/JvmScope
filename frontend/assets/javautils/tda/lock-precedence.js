@@ -6,7 +6,8 @@
  * time or uninterrupted ownership, so this module preserves that distinction.
  */
 
-import { isLockAcquisitionPark } from './generic-classification.js';
+import { createContentionRule } from './lock-contention.js';
+import { createLockComparison } from './lock-continuity.js';
 import { canCompareThreadCollections } from './snapshot-quality.js';
 import { threadComparisonInterval } from './time-quality.js';
 
@@ -64,12 +65,9 @@ function emptyTransitions(status) {
         contentionAtBothEndpoints: [],
         appearedSincePrevious: [],
         noLongerObservedSincePrevious: [],
+        relocatedSincePrevious: [],
         qualification: 'Lock snapshots do not prove an exact acquire or release time, uninterrupted ownership, or application-level causality.',
     };
-}
-
-function isContendedWait(lock) {
-    return lock?.kind === 'monitor-enter' || lock?.kind === 'synchronizer-park';
 }
 
 function severityFor(score) {
@@ -95,6 +93,7 @@ function initialAssessment(thread) {
 }
 
 function annotateDumpRelationships(threads) {
+    const competesForLock = createContentionRule(threads);
     const ownersByLockId = new Map();
     const waiters = [];
 
@@ -106,16 +105,13 @@ function annotateDumpRelationships(threads) {
             ownersByLockId.get(id).push({ thread, lock });
         }
         for (const lock of Array.isArray(thread?.waitingLocks) ? thread.waitingLocks : []) {
-            if (isContendedWait(lock) && text(lock.lockId)) waiters.push({ thread, lock: lockObservation(lock), ownerReported: lock.ownerJvmId != null });
+            if (text(lock.lockId) && competesForLock(thread, lock)) waiters.push({ thread, lock: lockObservation(lock) });
         }
     }
 
     const waitersByOwnerLock = new Map();
     for (const waiter of waiters) {
         const owners = ownersByLockId.get(normalized(waiter.lock.lockId)) || [];
-        // Idle pool workers, latches and conditions park without competing for a lock.
-        if (waiter.lock.kind === 'synchronizer-park' && !owners.length && !waiter.ownerReported
-            && !isLockAcquisitionPark(waiter.thread)) continue;
         const ownerSourceKeys = [...new Set(owners.map(({ thread }) => thread.sourceKey).filter(Boolean))].sort();
         const ownerResolution = ownerSourceKeys.length === 1
             ? 'unique-observed-owner'
@@ -167,6 +163,8 @@ function annotateDumpRelationships(threads) {
 
 function annotateTransitions(dumps, series) {
     const dumpsByIndex = new Map(dumps.map((dump, position) => [dump?.index ?? position, dump]));
+    const comparisons = new Map(dumps.map((dump, position) => [dump?.index ?? position,
+        createLockComparison(dumps[position - 1]?.threads, dump?.threads)]));
     for (const threadSeries of series) {
         const occurrences = [...(threadSeries?.occurrences || [])]
             .sort((left, right) => left.dumpIndex - right.dumpIndex);
@@ -190,30 +188,21 @@ function annotateTransitions(dumps, series) {
             const incompleteSnapshot = !canCompareThreadCollections(
                 dumpsByIndex.get(previous.dumpIndex), dumpsByIndex.get(current.dumpIndex),
             );
-            if (incompleteSnapshot || !previous.thread?.lockAssessment || previous.thread.lockDataAvailable === false || thread.lockDataAvailable === false) {
+            if (incompleteSnapshot || !previous.thread?.lockAssessment || previous.thread.lockDataAvailable === false || thread.lockDataAvailable === false
+                || previous.thread.unresolvedReleasedMonitors?.length || thread.unresolvedReleasedMonitors?.length) {
                 thread.lockAssessment.transitions = emptyTransitions('observation-unavailable');
                 continue;
             }
-            const previousLocks = heldLocksByIdentity(previous.thread);
-            const currentLocks = heldLocksByIdentity(thread);
+            const compared = comparisons.get(current.dumpIndex)(
+                [...heldLocksByIdentity(previous.thread).values()], [...heldLocksByIdentity(thread).values()],
+            );
             const interval = comparisonInterval(previous, current, dumpsByIndex);
-            const observedAtBothEndpoints = [];
-            const appearedSincePrevious = [];
-            const noLongerObservedSincePrevious = [];
-
-            for (const [identity, lock] of currentLocks) {
-                if (previousLocks.has(identity)) observedAtBothEndpoints.push(lock);
-                else appearedSincePrevious.push(lock);
-            }
-            for (const [identity, lock] of previousLocks) {
-                if (!currentLocks.has(identity)) noLongerObservedSincePrevious.push(lock);
-            }
 
             thread.lockAssessment.transitions = {
                 status: 'compared',
                 intervalMs: interval.intervalMs,
                 intervalBasis: interval.basis,
-                observedAtBothEndpoints,
+                observedAtBothEndpoints: compared.kept,
                 contentionAtBothEndpoints: Number.isFinite(interval.intervalMs) && interval.intervalMs > 0
                     ? thread.lockAssessment.likelyBlockers.filter((currentBlocker) =>
                         currentBlocker.waiterCount >= 3
@@ -221,8 +210,9 @@ function annotateTransitions(dumps, series) {
                             previousBlocker.waiterCount >= 3
                             && lockIdentity(previousBlocker) === lockIdentity(currentBlocker)))
                     : [],
-                appearedSincePrevious,
-                noLongerObservedSincePrevious,
+                appearedSincePrevious: compared.added,
+                noLongerObservedSincePrevious: compared.removed,
+                relocatedSincePrevious: compared.relocated,
                 qualification: 'Endpoint observations show only what was listed in adjacent snapshots. They do not prove an exact acquire/release time, uninterrupted ownership, or application-level causality.',
             };
         }
