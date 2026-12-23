@@ -51,13 +51,19 @@ cancelable local worker; no log is uploaded. GC analysis does not invoke AI.
 The initial pause budget is **200 ms**, a user-changeable review threshold, not a
 JVM correctness rule. High occupancy (at least 90% of recorded capacity), full or
 degenerated collections and explicit collector-pressure signals are explained
-separately. Explicit `System.gc()` full collections are informational. Ordinary
+separately. For ZGC, the rule uses the percentage that the log records. An
+evacuation failure caused only by regions pinned by native code (`Pinned`,
+Java 22+) is normal and gets no marker. Explicit `System.gc()` full collections are informational. Ordinary
 `Allocation Failure` triggers do not imply OOM or a memory leak.
 
 Observed pause share is the union of timed pause intervals divided by the
 first-to-last observed event window. It is **not** GC CPU, whole-JVM uptime,
 application throughput, all safepoints, or request latency. A short capture may
 give an unrepresentative p95/share. Missing values remain unknown.
+
+The summary names critical signals and points to other JVM segments that also
+need review. Signals from a JVM that never completed a GC phase belong to no
+selectable segment; they are listed under capture coverage.
 
 The selected JVM segment shows its full build and Shenandoah mode when its
 initialization records supply them. Use the cited lines to verify `generational`
@@ -75,7 +81,9 @@ specification. Consult the in-app **GC guide** for capture recipes and sources.
 One file up to 64 MiB and 200,000 parsed events. Reaching the event limit produces
 a partial-analysis warning. Incomplete/interleaved legacy records without a
 reliable duration are skipped with a coverage warning. Missing timestamps keep
-events in the table but not on the timeline. Java version is shown only when
+events in the table but not on the timeline. Unified records are also read
+without tags or other decorations, and after a Kubernetes, Docker or Compose
+line prefix. That prefix is collection time and is never used as JVM time. Java version is shown only when
 present in recorded metadata. Restart/startup evidence separates JVM segments;
 arbitrary concatenated files without such evidence cannot reliably be separated.
 Rotation gaps and missing log lines cannot be reconstructed.

@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { eventWindow, captureSummary, panWindow, describeFinding } from '../../assets/javautils/gc/presentation.js';
-import { parseGcLog, analyzeGc } from '../../assets/javautils/gc/parser.js';
+import { eventWindow, captureSummary, criticalAlert, panWindow, describeFinding, excludedSignals, sampleHeap, sampleMarks, segmentReviews } from '../../assets/javautils/gc/presentation.js';
+import { parseGcLog, analyzeGc, analyzeSegments } from '../../assets/javautils/gc/parser.js';
+import { formatGcTime } from '../../assets/javautils/gc/time.js';
 
 const analyze = text => analyzeGc(parseGcLog(text));
 test('summary separates short pauses from memory pressure and explicit full GC', () => {
@@ -51,4 +52,46 @@ test('signal explanations distinguish recorded causes and preserve original evid
     }
     const unknown=describeFinding({rule:'jvm-signal',title:'Collector pressure signal',detail:'Unknown diagnostic'});
     assert.equal(unknown.title,'Collector pressure signal');assert.doesNotMatch(unknown.detail,/leak|promotion|evacuation/);
+});
+
+test('dense charts keep the highest and lowest heap point in every pixel column', () => {
+    const at = (id, before, after) => ({ id, startMs: id, endMs: id + .5, heap: { before, after, capacity: 4096 } });
+    // A later event that ends lower used to replace the peak in the same column.
+    const events = [at(0, 200, 100), at(1, 3900, 300), at(2, 200, 90), at(3, 200, 100), at(10, 500, 700)];
+    const shown = sampleHeap(events, ms => Math.floor(ms / 10));
+    assert.deepEqual(shown.map(e => e.id), [1, 2, 10]);
+    const many = Array.from({ length: 20000 }, (_, id) => at(id, 600 + id * 7919 % 1400, 200 + id * 104729 % 400));
+    const column = ms => Math.floor(ms / 20), sampled = sampleHeap(many, column);
+    assert.ok(sampled.length <= 2001);
+    const extreme = (list, pick, value) => list.reduce((m, e) => m.set(column(e.endMs), pick(m.get(column(e.endMs)) ?? value(e), value(e))), new Map());
+    assert.deepEqual([...extreme(sampled, Math.max, e => e.heap.before)].sort(), [...extreme(many, Math.max, e => e.heap.before)].sort());
+    assert.deepEqual([...extreme(sampled, Math.min, e => e.heap.after)].sort(), [...extreme(many, Math.min, e => e.heap.after)].sort());
+});
+test('dense charts keep both the longest pause and the pause that needs review', () => {
+    const pause = (id, durationMs) => ({ id, kind: 'pause', startMs: id, durationMs });
+    const events = [pause(0, 5), pause(1, 190), pause(2, 1), pause(3, 7)];
+    const shown = sampleMarks(events, () => 0, { reviewed: new Set([2]), selected: 3 });
+    assert.deepEqual(shown.map(e => e.id).sort(), [1, 2, 3]);
+});
+test('the summary names critical signals and points to other segments', () => {
+    const parsed = parseGcLog(['[0.005s][info][gc] Using G1', '[1s][info][gc] GC(0) Pause Young (Normal) 20M->4M(32M) 2ms',
+        '[0.005s][info][gc] Using The Z Garbage Collector', '[1s][info][gc] Allocation Stall (main) 3ms', '[2s][info][gc] Allocation Stall (main) 3ms', '[2s][info][gc] Out Of Memory (main)',
+        '[0.005s][info][gc] Using G1', 'java.lang.OutOfMemoryError: Java heap space'].join('\n'));
+    const models = analyzeSegments(parsed, { pauseBudgetMs: 200 }), reviews = segmentReviews(parsed.sessions, models), excluded = excludedSignals(parsed);
+    assert.deepEqual(reviews.map(r => [r.number, r.critical]), [[1, 0], [2, 3]]);
+    assert.deepEqual(excluded.map(f => [f.line, f.severity, describeFinding(f).title]), [[8, 'critical', 'Out of memory reported']]);
+    const [first, second] = parsed.sessions.map(s => models.get(s.id));
+    const summary = captureSummary(first, parsed.warnings, reviews.slice(1));
+    assert.match(summary.detail, /covers only the selected JVM segment; segment 2 also needs review/);
+    assert.equal(criticalAlert(first, { others: reviews.slice(1), excluded }), 'Critical signals also in segment 2. Critical signal in a JVM segment without completed phases');
+    assert.equal(criticalAlert(second), 'Out of memory reported · Allocation stall × 2');
+    assert.equal(criticalAlert(first), '');
+});
+test('time labels carry rounded milliseconds into minutes and hours', () => {
+    assert.equal(formatGcTime(119999.995), '00:02:00.000');
+    assert.equal(formatGcTime(59999.9999), '00:01:00.000');
+    assert.equal(formatGcTime(3599999.9999), '01:00:00.000');
+    assert.equal(formatGcTime(86399999.9999), '1d 00:00:00.000');
+    assert.equal(formatGcTime(59999.4), '59.999 s');
+    assert.equal(formatGcTime(1234.5), '1.234 s');
 });

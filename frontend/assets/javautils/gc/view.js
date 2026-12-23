@@ -1,9 +1,9 @@
 import { bindCaptureDrop } from '../file-drop.js';
 import './style.css';
 import { createOverview } from './overview.js';
-import { captureSummary, eventWindow, describeFinding } from './presentation.js';
+import { captureSummary, criticalAlert, eventWindow, describeFinding, excludedSignals, sampleHeap, sampleMarks, segmentReviews } from './presentation.js';
 import { formatGcTime } from './time.js';
-import { analyzeGc, MAX_GC_BYTES } from './parser.js';
+import { analyzeSegments, MAX_GC_BYTES } from './parser.js';
 import { createGcClient } from './client.js';
 import { GC_EXAMPLES } from './examples.js';
 import { decodeCaptureText } from '../capture-text.js';
@@ -13,7 +13,7 @@ const $=id=>document.getElementById(id);
 const client=createGcClient();
 const examples=Object.fromEntries(GC_EXAMPLES.map(sample=>[sample.id,sample]));
 let parsed=null,model=null,source=null,lines=[],selected=null,generation=0,page=0,controller=null;
-let range=[0,1000],currentAnnotations=[],findingPage=0;
+let range=[0,1000],currentAnnotations=[],findingPage=0,segments=[];
 const findingTitle=f=>describeFinding(f).title;
 const kindNames={pause:'Stop-the-world pause',concurrent:'Concurrent phase',cycle:'Collection cycle',stall:'Allocation stall'};
 const finite=n=>typeof n==='number'&&Number.isFinite(n);
@@ -35,7 +35,7 @@ async function accept(text,name,hostSourceId,id){
     parsed=result;source={text,name,hostSourceId};lines=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').split('\n');
     findingPage=0;$('gcAllFindings').open=false;$('gcSummary').open=false;
     page=0;range=[0,1000];$('gcType').value='all';$('gcSearch').value='';
-    $('gcSession').replaceChildren(...parsed.sessions.map((s,i)=>{const o=el('option',`Segment ${i+1} · ${s.collector}`);o.value=s.id;return o;}));
+    $('gcSession').replaceChildren(...parsed.sessions.map(s=>{const o=el('option');o.value=s.id;return o;}));
     $('gcFilename').textContent=name;$('gcWorkspace').hidden=false;$('gcStart').hidden=true;
     syncSourceLinks([hostSourceId]);recalculate(true);publishNavigation();
     return {events:parsed.events.length,segments:parsed.sessions.length};
@@ -60,7 +60,11 @@ function recalculate(choose=false){
     const budget=Number($('gcBudget').value);
     if(!finite(budget)||budget<=0||budget>60000){$('gcBudget').setAttribute('aria-invalid','true');$('gcError').hidden=false;$('gcError').textContent='Enter a pause budget greater than 0 and at most 60,000 ms. Existing results use the previous budget.';return;}
     $('gcBudget').removeAttribute('aria-invalid');$('gcError').hidden=true;
-    model=analyzeGc(parsed,{session:Number($('gcSession').value),pauseBudgetMs:budget});
+    const models=analyzeSegments(parsed,{pauseBudgetMs:budget});
+    model=models.get(Number($('gcSession').value));segments=segmentReviews(parsed.sessions,models);
+    // Show which segments need attention before the reader has opened them.
+    segments.forEach((segment,i)=>{const review=segments.length<2?'':segment.critical?` · ${segment.critical} critical`:segment.reviews?` · ${segment.reviews} to review`:'';
+        $('gcSession').options[i].textContent=`Segment ${segment.number} · ${segment.collector}${review}`;});
     if(choose||!model.events.some(e=>e.id===selected)) selected=model.findings.find(f=>f.eventId!==null)?.eventId??model.events.find(e=>e.kind==='pause')?.id??model.events[0].id;
     const s=parsed.sessions.find(s=>s.id===model.session);
     const metadata = [s.collector];
@@ -77,8 +81,10 @@ function recalculate(choose=false){
     const warnings=[...parsed.warnings];
     if(s.collector==='Unknown')warnings.push('The collector was not identified from recorded evidence. No collector-specific defaults are assumed.');
     $('gcWarnings').replaceChildren(...warnings.map(w=>el('p',w)));
-    const signals=model.findings.filter(f=>f.eventId===null);
+    // An application can log thousands of failures; list a bounded number here.
+    const own=model.findings.filter(f=>f.eventId===null),excluded=excludedSignals(parsed),signals=[...own.slice(0,50),...excluded.slice(0,50)];
     for(const f of signals){const button=el('button',`${f.severity} · ${findingTitle(f)} · line ${f.line}`,'gc-button');button.type='button';button.onclick=()=>{inspectSignal(f);$('gcEventTitle').tabIndex=-1;$('gcEventTitle').focus();};$('gcWarnings').append(button);}
+    if(own.length+excluded.length>signals.length)$('gcWarnings').append(el('p',`Showing ${signals.length.toLocaleString()} of ${(own.length+excluded.length).toLocaleString()} standalone JVM signals. View all findings lists every signal in the selected segment.`));
     $('gcCoverage').open=warnings.length>0||signals.length>0;
     renderSummary();draw();renderTable();inspect();renderFindings();
 }
@@ -140,8 +146,7 @@ function draw(){
     const clip=svg('clipPath',{id:'gcPlotClip'});clip.append(svg('rect',{x:left,y:25,width:plot,height:otherBase-23}));const defs=svg('defs');defs.append(clip);chart.append(defs);
     const content=svg('g',{'clip-path':'url(#gcPlotClip)'});chart.append(content);
     // Bound SVG nodes by horizontal pixel buckets; raw samples stay in the table.
-    const heapBins=new Map();for(const e of heap){const key=Math.floor(x(e.endMs));const old=heapBins.get(key);if(!old||e.heap.before>old.heap.before||e.heap.after<old.heap.after)heapBins.set(key,e);}
-    const sampledHeap=[...heapBins.values()].sort((a,b)=>a.startMs-b.startMs);
+    const column=n=>Math.floor(x(n)),sampledHeap=sampleHeap(heap,column);
     if(sampledHeap.length){
         let previous=null;
         for(const e of sampledHeap){
@@ -162,8 +167,8 @@ function draw(){
     if(model.pauseBudgetMs<=maxPause)content.append(svg('line',{x1:left,x2:right,y1:py(model.pauseBudgetMs),y2:py(model.pauseBudgetMs),class:'gc-budget-line'}));
     chart.append(svg('text',{x:right,y:model.pauseBudgetMs<=maxPause?py(model.pauseBudgetMs)-5:heapBase+33,'text-anchor':'end'},`${model.pauseBudgetMs} ms budget${model.pauseBudgetMs>maxPause?' · above scale':''}`));
     const byId=new Map();for(const f of model.findings){if(f.eventId!==null&&!byId.has(f.eventId))byId.set(f.eventId,f);}
-    const bins=new Map();for(const e of visible){const key=e.id===selected?'selected':`${e.kind}:${Math.floor(x(e.startMs))}`;const old=bins.get(key);if(!old||(e.durationMs??0)>(old.durationMs??0)||byId.has(e.id)&&!byId.has(old.id))bins.set(key,e);}
-    for(const e of bins.values()){
+    const marks=sampleMarks(visible,column,{reviewed:byId,selected});
+    for(const e of marks){
         const f=byId.get(e.id),pause=e.kind==='pause',xx=Math.max(left,x(e.startMs)),yy=pause?py(e.durationMs):e.kind==='stall'?otherBase-20:otherBase-28;
         const mark=svg('rect',{x:xx,y:yy,width:Math.max(3,Math.min(right-xx,x(e.endMs)-xx)),height:pause?Math.max(2,pauseBase-yy):e.kind==='stall'?15:8,rx:1,
             class:`gc-mark ${e.kind} ${e.id===selected?'selected':''}`,tabindex:0,role:'button','aria-label':`${time(e.startMs)}: ${title(e)}. ${ms(e.durationMs)}${f?'. '+findingTitle(f):''}`});
@@ -191,7 +196,7 @@ function draw(){
     $('gcTimeline').replaceChildren(chart);
     $('gcAnnotations').replaceChildren(...currentAnnotations.map((f,i)=>{const b=el('button',undefined,'gc-annotation '+f.severity);b.type='button';const copy=el('span');copy.append(el('strong',findingTitle(f)),el('small',`${time(f.startMs)} · ${f.severity} · line ${f.line}`));b.append(el('span',i+1),copy);b.addEventListener('click',()=>openFinding(f));return b;}));
     if(!currentAnnotations.length)$('gcAnnotations').append(el('p','No review markers in this time range. This does not establish overall application health.','gc-footnote'));
-    $('gcChartNote').textContent=`${visible.length.toLocaleString()} events in range${bins.size<visible.length?`; ${bins.size.toLocaleString()} representative marks shown. All events remain in the table`:''}. Concurrent work is not stop-the-world time. ${candidates.length>3?'Showing up to 3 annotated events; use “With review markers” for event findings; standalone JVM signals appear under capture coverage.':''}`;
+    $('gcChartNote').textContent=`${visible.length.toLocaleString()} events in range${marks.length<visible.length?`; ${marks.length.toLocaleString()} representative marks shown. All events remain in the table`:''}. Concurrent work is not stop-the-world time. ${candidates.length>3?'Showing up to 3 annotated events; use “With review markers” for event findings; standalone JVM signals appear under capture coverage.':''}`;
     const label=time(from)+' – '+time(to);$('gcRangeLabel').textContent=label;
     $('gcVisibleScope').textContent=`Visible interval: ${label} · ${visible.length.toLocaleString()} events`;
     $('gcAnnotationCount').textContent=`${currentAnnotations.length} annotated ${currentAnnotations.length===1?'event':'events'} in view`;
@@ -199,9 +204,10 @@ function draw(){
     overview.update(model,range,label);
 }
 function renderSummary(){
-    const summary=captureSummary(model,parsed.warnings),box=$('gcSummary');
+    const others=segments.filter(segment=>segment.id!==model.session),box=$('gcSummary');
+    const summary=captureSummary(model,parsed.warnings,others),alert=criticalAlert(model,{others,excluded:excludedSignals(parsed)});
     box.className='gc-summary '+summary.severity;
-    $('gcSummaryHeadline').replaceChildren(el('span',summary.severity==='critical'?'Critical signal':summary.severity==='warning'?'Review':'Overview','gc-summary-severity'),el('strong',summary.headline));
+    $('gcSummaryHeadline').replaceChildren(el('span',summary.severity==='critical'?'Critical signal':summary.severity==='warning'?'Review':'Overview','gc-summary-severity'),...(alert?[el('span',alert+'.','gc-summary-alert')]:[]),el('strong',summary.headline));
     $('gcSummaryDetail').textContent=summary.detail;
 }
 let tooltipAnchor=null,tooltipTimer;
