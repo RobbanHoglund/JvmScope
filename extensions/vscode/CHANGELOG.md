@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.3.3 — More Reliable GC Log Reading
+
+- Do not report launch flags such as `HeapDumpOnOutOfMemoryError`, class histograms or regions pinned by native code as memory problems.
+- Report ZGC out-of-memory lines, and a ZGC heap that is still at least 90% full after a collection.
+- Keep a Java 8 pause when other output follows it. Count hidden full collections, and place concurrent phases at the right time.
+- Read logs without timestamps or tags, and logs with a Docker, Compose or Kubernetes line prefix.
+- Name critical signals in the closed summary, and point to other JVM segments that need review.
+- Keep the highest and lowest heap point in long logs, and stay responsive with tens of thousands of signals.
+
 ## 2.3.2 — More Reliable Thread Dump Reading
 
 - Report deadlocks where a thread waits through JNI. They were missed before. A thread whose lock owner cannot be read stays in the deadlock, without an invented owner.
