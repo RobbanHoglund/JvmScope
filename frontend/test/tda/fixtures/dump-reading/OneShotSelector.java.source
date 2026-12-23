@@ -1,0 +1,20 @@
+import java.nio.channels.*;
+import java.util.concurrent.*;
+import java.util.concurrent.locks.*;
+import java.nio.*;
+import java.nio.file.*;
+class OneShot {
+ static void once() {
+   try {
+     var sel=Selector.open();var pipe=Pipe.open();
+     pipe.source().configureBlocking(false).register(sel,SelectionKey.OP_READ);
+     pipe.sink().write(ByteBuffer.wrap(new byte[]{1}));
+     sel.select(k->LockSupport.park());
+   }catch(Exception e){throw new RuntimeException(e);}
+ }
+ public static void main(String[] args)throws Exception{
+    Thread.ofPlatform().daemon().name("one-shot").start(OneShot::once);
+    Thread.sleep(500);
+    new ProcessBuilder(System.getProperty("java.home")+"\\bin\\jcmd.exe",""+ProcessHandle.current().pid(),"Thread.print","-l").redirectOutput(Path.of("once.txt").toFile()).start().waitFor();
+ }
+}

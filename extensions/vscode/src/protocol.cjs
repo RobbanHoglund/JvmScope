@@ -62,28 +62,46 @@ function decodeCapture(name, bytes) {
     try { return new TextDecoder(encoding, { fatal: true }).decode(bytes); }
     catch { throw new Error(`${name} has an unsupported text encoding. Save it as UTF-8 and try again.`); }
 }
+// One limit for every way in. UTF-16 can be larger on disk than as UTF-8 text, or
+// smaller, so stored bytes and text are counted apart and neither may pass it.
+class ImportBudget {
+    constructor() { this.stored = 0; this.text = 0; }
+    checkStored(size) {
+        if (this.stored + size > MAX_BYTES) throw new Error('Selected captures exceed the 64 MiB import limit.');
+    }
+    /** Omit the stored size for an open document, whose text may be unsaved. */
+    add(content, storedSize = null) {
+        const size = Buffer.byteLength(content, 'utf8');
+        this.checkStored(storedSize ?? size);
+        this.stored += storedSize ?? size;
+        this.text += size;
+        if (this.text > MAX_BYTES) throw new Error('Selected captures exceed the 64 MiB import limit as UTF-8 text.');
+    }
+}
 async function readSources(vscode, uris, analyzer, registerSource = null) {
     if (!Array.isArray(uris) || !uris.length || uris.length > MAX_FILES) throw new Error('Choose between 1 and 50 capture files.');
     if (analyzer === 'tls' && uris.length !== 1) throw new Error('Choose one TLS log at a time. Thread analysis supports multiple files.');
     if (analyzer === 'gc' && uris.length !== 1) throw new Error('Choose one GC log at a time. JVM segments inside a file are analyzed separately.');
-    const sources = []; let total = 0;
+    const read = [], budget = new ImportBudget();
     for (const uri of uris) {
         const document = vscode.workspace.textDocuments.find(document => document.uri.toString() === uri.toString());
         let content;
-        if (document) content = document.getText();
-        else {
+        if (document) {
+            content = document.getText();
+            budget.add(content);
+        } else {
             const stat = await vscode.workspace.fs.stat(uri);
             if (stat.type & vscode.FileType.Directory) throw new Error('Choose capture files, not folders.');
-            if (stat.size > MAX_BYTES - total) throw new Error('Selected captures exceed the 64 MiB import limit.');
+            budget.checkStored(stat.size);
             const bytes = await vscode.workspace.fs.readFile(uri);
-            if (bytes.byteLength > MAX_BYTES - total) throw new Error('Selected captures exceed the 64 MiB import limit.');
+            budget.checkStored(bytes.byteLength);
             content = decodeCapture(sourceName(uri), bytes);
+            budget.add(content, bytes.byteLength);
         }
-        total += Buffer.byteLength(content, 'utf8');
-        if (total > MAX_BYTES) throw new Error('Selected captures exceed the 64 MiB import limit.');
-        sources.push({ name: sourceName(uri), text: content,
-            ...(registerSource ? { hostSourceId: registerSource(uri, content, document?.version) } : {}) });
+        read.push({ uri, content, version: document?.version });
     }
-    return sources;
+    // Register only a complete import, so a rejected one leaves nothing behind.
+    return read.map(({ uri, content, version }) => ({ name: sourceName(uri), text: content,
+        ...(registerSource ? { hostSourceId: registerSource(uri, content, version) } : {}) }));
 }
-module.exports = { MAX_BYTES, MAX_FILES, isMessage, validateRequest, decodeCapture, readSources, validateDroppedUris, parseDroppedUris };
+module.exports = { MAX_BYTES, MAX_FILES, isMessage, validateRequest, decodeCapture, ImportBudget, readSources, validateDroppedUris, parseDroppedUris };
