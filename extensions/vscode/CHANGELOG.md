@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.3.2 — More Reliable Thread Dump Reading
+
+- Report deadlocks where a thread waits through JNI. They were missed before. A thread whose lock owner cannot be read stays in the deadlock, without an invented owner.
+- Confirm a deadlock only from a readable JVM report. When the report is cut off, the analysis says that a deadlock is neither confirmed nor ruled out.
+- Keep application output and thread names with line breaks away from the previous thread's stack, state and locks. The dump is then marked as partial, with a warning.
+- Do not call an event loop expected while a callback blocks it. The analysis shows the wait and what it means for the loop.
+- Open UTF-16 captures from Windows PowerShell 5.1. An unsupported encoding is reported with the name of the file.
+- Read a damaged thread header with a long run of blanks without freezing.
+
 ## 2.3.1 — Accurate Lock Owners and Handshake Outcomes
 
 - Stop reporting idle threads as lock contention. Threads in `Object.wait()` on JDK 9–11, idle pool workers and latches no longer appear as blocked, and a monitor released by `Object.wait()` is no longer shown as held.
