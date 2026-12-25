@@ -10,6 +10,9 @@ export const MAX_GC_EVENTS = 200_000;
 const COLLECTOR_PREFIX = /^(?:[\w.-]+ *\| )?(?:\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d) (?:(?:stdout|stderr) [FP] )?)?/;
 const EXCLUDED_SEGMENT = 'A JVM segment contained no completed phases. Its startup metadata and signals are excluded from other segments.';
 const OUT_OF_MEMORY = /\bOutOfMemoryError\b|\bOut Of Memory \(/;
+// ZGC names the thread and its waiting time. The same words also occur as a
+// collection cause and in statistics, which are not stalls of their own.
+const THREAD_STALL = /\b(Allocation|Relocation) Stall \(/;
 const bracketDepth = text => { let depth=0; for (const c of text) depth+=c==='['?1:c===']'?-1:0; return depth; };
 
 function heapOf(text) {
@@ -47,7 +50,7 @@ function family(text) {
 
 function typeOf(label, legacy) {
     label=label.replace(/^[YyOo]:\s*/,'');
-    if (/^Allocation Stall\b/.test(label)) return 'stall';
+    if (/^(?:Allocation|Relocation) Stall\b/.test(label)) return 'stall';
     if (/^Pause |^GC pause|^Full GC|^GC \(|CMS-initial-mark|CMS Final Remark/.test(label)) return 'pause';
     if (legacy && /^GC\b/.test(label) && !/concurrent/i.test(label)) return 'pause';
     if (/Concurrent (?:Mark Cycle|Cycle)|^(?:Garbage Collection|Major Collection|Minor Collection)/.test(label)) return 'cycle';
@@ -61,7 +64,7 @@ const hasGcTag = prefix => /\[\s*gc(?:,|\s*\])/.test(prefix);
 function isUnifiedGc([, prefix, gcId, body]) {
     if (hasGcTag(prefix) || gcId !== undefined) return true;
     // Brackets without a JVM clock belong to another logger.
-    return /^(?:Using (?:G1|Serial|Parallel|Shenandoah|The Z Garbage Collector|Concurrent Mark Sweep)|Allocation Stall \(.*\) [\d.]+ms)\s*$/.test(body)
+    return /^(?:Using (?:G1|Serial|Parallel|Shenandoah|The Z Garbage Collector|Concurrent Mark Sweep)|(?:Allocation|Relocation) Stall \(.*\) [\d.]+ms)\s*$/.test(body)
         && (prefix === '' || clockOf(prefix).time !== null);
 }
 
@@ -72,7 +75,7 @@ function isPressureSignal(raw, [, prefix, gcId, body], collector) {
     if (/^(?:CommandLine flags:|\[Loaded |\s+at )|OutOfMemoryError source: /.test(raw) || /^\s*\d+:\s+\d+\s+\d+\s/.test(body)) return false;
     // Statistics rows use the same names, but have no thread or GC id. The tag
     // that marks them is optional, so the row itself must decide.
-    if (/^Allocation Stall \(/.test(body)) return true;
+    if (/^(?:Allocation|Relocation) Stall \(/.test(body)) return true;
     // Its start record has no duration yet and would report the same collection twice.
     if (/^Pause Degenerated GC\b/.test(body)) return gcId !== undefined && durationPattern.test(body);
     if (/^Out Of Memory \(.*\)\s*$/.test(body)) return hasGcTag(prefix) || ['ZGC','Unknown'].includes(collector) || clockOf(prefix).time !== null;
@@ -254,7 +257,7 @@ export function parseGcLog(input) {
         }
         if(isPressureSignal(raw,unified,session.collector)) {
             const c=clockOf(unified[1]||legacy?.[1]||'',!unified[1]);
-            signals.push({line,session:session.id,gcId:looksUnified&&unified[2]!==undefined?Number(unified[2]):null,time:c.time,text:lines[i].trim().slice(0,500),critical:OUT_OF_MEMORY.test(raw)||/Allocation Stall/.test(raw)});
+            signals.push({line,session:session.id,gcId:looksUnified&&unified[2]!==undefined?Number(unified[2]):null,time:c.time,text:lines[i].trim().slice(0,500),critical:OUT_OF_MEMORY.test(raw)||THREAD_STALL.test(raw)});
         }
     }
     flushLegacy();
@@ -344,7 +347,7 @@ export function analyzeGc(parsed, {session=parsed.sessions[0]?.id, pauseBudgetMs
     const signals=parsed.signals.filter(s=>s.session===session),locate=signals.length?createEventLocator(events):null;
     for(const signal of signals) {
         const e=locate(signal);
-        add(e,signal.critical?'critical':'warning',/Allocation Stall/.test(signal.text)?'Allocation stall':OUT_OF_MEMORY.test(signal.text)?'Out of memory reported':'Collector pressure signal',signal.text,'jvm-signal');
+        add(e,signal.critical?'critical':'warning',THREAD_STALL.test(signal.text)?`${signal.text.match(THREAD_STALL)[1]} stall`:OUT_OF_MEMORY.test(signal.text)?'Out of memory reported':'Collector pressure signal',signal.text,'jvm-signal');
         Object.assign(findings.at(-1),{line:signal.line,startMs:e?.startMs??signal.time,endMs:e?.endMs??signal.time});
     }
     const ordered=findings.sort((a,b)=>({critical:0,warning:1,info:2}[a.severity]-{critical:0,warning:1,info:2}[b.severity])||(a.startMs??Infinity)-(b.startMs??Infinity));

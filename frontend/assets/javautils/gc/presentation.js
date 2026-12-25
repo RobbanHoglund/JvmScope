@@ -13,6 +13,104 @@ export function eventWindow(events, event, start, end) {
     return [Math.max(start, from - padding), Math.min(end, to + padding)];
 }
 
+// Findings are placed one by one, and a capture can hold tens of thousands.
+const placeIndexes = new WeakMap();
+function placeIndex(model) {
+    let index = placeIndexes.get(model);
+    if (!index) placeIndexes.set(model, index = { byId: new Map(model.events.map(e => [e.id, e])), timed: model.events.filter(e => e.startMs !== null) });
+    return index;
+}
+
+/**
+ * Place a finding on the timeline without inventing a time. A line without a
+ * timestamp was written after the record above it and before the one below it.
+ */
+export function placeFinding(model, finding) {
+    if (model.start === null || finding.id === null) return null;
+    if (finding.eventId !== null) {
+        const event = placeIndex(model).byId.get(finding.eventId);
+        return event && event.startMs !== null ? { position: 'exact', from: event.startMs, to: event.endMs, time: event.startMs } : null;
+    }
+    const time = finding.startMs;
+    if (time !== null) {
+        const from = Math.max(model.start, Math.min(model.end, time));
+        return { position: time > model.end ? 'after' : time < model.start ? 'before' : 'exact', from, to: from, time };
+    }
+    // Events are in completion order, so their end lines never decrease.
+    const { timed } = placeIndex(model);
+    let low = 0, high = timed.length;
+    while (low < high) { const middle = (low + high) >> 1; if (timed[middle].endLine < finding.line) low = middle + 1; else high = middle; }
+    const previous = timed[low - 1], next = timed[low];
+    if (previous && next) return { position: 'between', from: Math.min(previous.endMs, next.endMs), to: Math.max(previous.endMs, next.endMs), time };
+    if (previous) return { position: 'after', from: previous.endMs, to: previous.endMs, time };
+    return { position: 'before', from: next.endMs, to: next.endMs, time };
+}
+
+export function placementText(place, format) {
+    if (place.position === 'between') return place.from === place.to ? `about ${format(place.from)}` : `between ${format(place.from)} and ${format(place.to)}`;
+    if (place.position === 'exact') return format(place.time);
+    const edge = place.position === 'after' ? 'after the last GC event' : 'before the first GC event';
+    return place.time === null ? `${edge}, ${format(place.from)}` : `${format(place.time)}, ${edge}`;
+}
+
+/** Frame a finding together with the collections around it. */
+export function findingWindow(model, finding, place) {
+    const { timed } = placeIndex(model);
+    const distance = e => Math.max(0, e.startMs - place.from, place.from - e.endMs);
+    const anchor = timed.find(e => e.id === finding.eventId) ?? timed.reduce((best, e) => distance(e) < distance(best) ? e : best);
+    const [from, to] = eventWindow(timed, anchor, model.start, model.end);
+    if (place.from >= from && place.to <= to) return [from, to];
+    const low = Math.min(from, place.from), high = Math.max(to, place.to), padding = (high - low) * .06;
+    return [Math.max(model.start, low - padding), Math.min(model.end, high + padding)];
+}
+
+const NEARBY_STEPS = [60_000, 30_000, 10_000, 5_000, 1_000, 500, 100, 50, 10];
+
+/**
+ * Find other findings close in time, counted from the end of one to the start of
+ * the next, so a long collection just before a failure is close to it. The limit
+ * is shown to the reader: closeness is not evidence of a shared cause. An untimed line is only known to lie somewhere in its interval, so its
+ * distance is a minimum, and inside the interval only the log order is known.
+ */
+export function nearbyFindings(model, place, own) {
+    const radius = NEARBY_STEPS.find(step => step <= (model.end - model.start) * .05) ?? NEARBY_STEPS.at(-1);
+    const { byId } = placeIndex(model), lineOf = (id, finding) => byId.get(id)?.endLine ?? finding.line;
+    const span = at => at.time === null || at.position === 'exact' ? [at.from, at.to] : [at.time, at.time];
+    const possible = at => at.time !== null ? span(at) : [at.position === 'before' ? -Infinity : at.from, at.position === 'after' ? Infinity : at.to];
+    const gap = ([a, b], [c, d]) => c > b ? c - b : d < a ? d - a : 0;
+    const items = [], events = new Set([own.eventId]);
+    for (const finding of model.findings) {
+        if (finding === own.finding || finding.severity === 'info' || finding.eventId !== null && events.has(finding.eventId)) continue;
+        const at = placeFinding(model, finding);
+        if (!at || Math.abs(gap(span(place), span(at))) > radius) continue;
+        if (finding.eventId !== null) events.add(finding.eventId);
+        items.push({ finding, place: at, offset: gap(possible(place), possible(at)), order: lineOf(finding.eventId, finding) - lineOf(own.eventId, own.finding), untimed: at.time === null || place.time === null });
+    }
+    items.sort((a, b) => a.offset - b.offset || a.order - b.order);
+    const from = items.reduce((v, i) => Math.min(v, i.place.from), place.from), to = items.reduce((v, i) => Math.max(v, i.place.to), place.to);
+    const padding = Math.max((to - from) * .08, 1);
+    return { radius, items, window: [Math.max(model.start, from - padding), Math.min(model.end, to + padding)] };
+}
+
+export function spanText(value) {
+    const [number, unit] = value >= 60_000 ? [(value / 60_000).toFixed(1), 'min'] : value >= 1_000 ? [(value / 1_000).toFixed(1), 's'] : [value.toFixed(value < 1 ? 1 : 0), 'ms'];
+    return `${number.replace(/\.0$/, '')} ${unit}`;
+}
+
+export function offsetText({ offset, order, untimed }) {
+    if (offset === 0) return !untimed ? 'same time' : order < 0 ? 'earlier in the log' : 'later in the log';
+    return `${untimed ? 'at least ' : ''}${spanText(Math.abs(offset))} ${offset < 0 ? 'before' : 'after'}`;
+}
+
+/** Resize the visible interval around a point, which stays centred until a boundary is reached. */
+export function scaleWindow([from, to], factor, center, start, end) {
+    const span = Math.max(1, (to - from) * factor);
+    // Return the exact boundaries: adding a span to a fractional start can miss the end.
+    if (span >= end - start) return [start, end];
+    const low = Math.max(start, Math.min(end - span, center - span / 2));
+    return [low, Math.min(end, low + span)];
+}
+
 const OUT_OF_MEMORY_TITLE = 'Out of memory reported';
 
 /** Name critical signals next to the pause result, which would otherwise read as an all-clear. */
@@ -113,6 +211,7 @@ export function describeFinding(finding) {
         [/promotion failed/i, 'Promotion failed', 'The JVM reported a failed promotion. Review surrounding collections and available heap space; this alone does not establish a memory leak.'],
         [/to-space exhausted|Evacuation Failure/i, 'Evacuation failure reported', 'The log reports an evacuation failure. Review the recorded cause, heap occupancy and subsequent collections.'],
         [/Allocation Stall/i, 'Allocation stall', 'An allocating thread stalled. This signal is kept separate from stop-the-world pause time.'],
+        [/Relocation Stall/i, 'Relocation stall', 'A thread waited while ZGC relocated memory. Review heap occupancy and nearby allocation stalls. This signal is kept separate from stop-the-world pause time.'],
         [/GC overhead limit/i, 'GC overhead limit reported', 'The JVM reported a GC overhead limit. Inspect the original message and surrounding collections.'],
     ];
     const match = signals.find(([pattern]) => pattern.test(text));

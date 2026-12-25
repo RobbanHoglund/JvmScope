@@ -325,14 +325,15 @@ test('GC real captures, source links, navigation, filters and annotations',async
     await expect(page.locator('#gcMetadata')).toContainText('Java 27');
     await expect(page.locator('#gcTimeline .gc-mark').first()).toBeVisible();
     await expect(page.locator('#gcAnnotations button').first()).toBeVisible();
+    const originalRange=await page.locator('#gcRangeLabel').textContent();
     await page.locator('#gcAnnotations button').first().click();
+    await expect(page.locator('#gcRangeLabel')).not.toHaveText(originalRange);
     const raw=await page.locator('#gcRaw').textContent();expect(text).toContain(raw);
     await page.locator('#gcSource').click();
     await expect.poll(()=>host.messages.find(m=>m.action==='openSource')).toBeTruthy();
     const request=host.messages.find(m=>m.action==='openSource');expect(request.sourceId).toBe(sourceId);
     expect(text.split('\n').slice(request.startLine-1,request.endLine).join('\n')).toBe(raw);
     await page.locator('#gcCopy').click();await expect.poll(host.clipboard).toBe(raw);
-    const originalRange=await page.locator('#gcRangeLabel').textContent();
     await page.locator('#gcZoom').click();await expect(page.locator('#gcRangeLabel')).not.toHaveText(originalRange);
     await page.locator('#gcReset').click();await expect(page.locator('#gcRangeLabel')).toHaveText(originalRange);
     await page.locator('#gcBudget').fill('0.001');await page.locator('#gcBudget').dispatchEvent('change');
