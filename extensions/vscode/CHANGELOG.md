@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0 — See Where a GC Problem Happened
+
+- Zoom to a GC finding when you open it. A labelled band marks its place in the chart and in the overview, with the time and how far into the log it is.
+- Place an out-of-memory line without a timestamp between the GC events around it. The chart shows the interval instead of an exact time.
+- List other findings close in time with their distance, and zoom to all of them.
+- Zoom in and out in steps around the marked finding. Full range is highlighted while the chart is zoomed.
+- Report ZGC relocation stalls in the same way as allocation stalls.
+
 ## 2.3.3 — More Reliable GC Log Reading
 
 - Do not report launch flags such as `HeapDumpOnOutOfMemoryError`, class histograms or regions pinned by native code as memory problems.
