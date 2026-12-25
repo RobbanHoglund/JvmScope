@@ -22,7 +22,8 @@ cancelable local worker; no log is uploaded. GC analysis does not invoke AI.
   durations only. The graph auto-scales independently of the pause budget.
   Pause bars retain their own color; separate diamonds show review severity.
 - **Concurrent work / cycles and stalls:** separate from stop-the-world pauses.
-  An allocation stall affects the allocating thread; it is not a global pause.
+  A ZGC allocation or relocation stall affects the waiting thread; it is not a
+  global pause.
 - **Tooltips:** hover or focus an event for time, duration, heap values and
   review reasons. Escape dismisses the tooltip; click or Enter opens the
   event inspector. Log evidence is expandable and remains copyable.
@@ -33,6 +34,19 @@ cancelable local worker; no log is uploaded. GC analysis does not invoke AI.
   to see its duration, heap values, rule explanation and exact physical log lines.
   In VS Code, imported sources can be opened at those lines, with existing stale
   source protection. Samples and dropped browser files have copyable evidence.
+- **Opening a finding:** a click in any findings list, numbered marker or event
+  row zooms to it and marks its place with a labelled band. A JVM line without a
+  timestamp is placed by line order, between the GC events around it; no exact
+  time is invented. A failure after the last GC event is marked at the edge.
+  Full range shows the same mark in the whole capture. Clicking an ordinary
+  chart mark never changes the visible interval.
+- **Around a finding:** the row above the chart gives its time and how far into
+  the JVM segment it is. Other findings close in time are listed with their
+  distance, from the end of one to the start of the next. The limit is stated and
+  is shorter for short captures. For a line without a timestamp the distance is a
+  minimum, or only its order in the log. **Show other findings** frames them all,
+  and − / + changes the interval in steps around the marked finding. Close in
+  time does not prove a shared cause.
 - **Time overview / Zoom to event / Full range:** inspect a region without discarding
   the capture. Event zoom frames nearby events using their actual spacing;
   large gaps are not compressed on the time axis. The searchable, paginated

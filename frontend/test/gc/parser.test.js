@@ -462,6 +462,26 @@ test('a ZGC memory failure is reported when the log does not name the collector'
     const rows=['GC(0) Garbage Collection (Allocation Stall) 32M(100%)->20M(62%)','Allocation Stall (main) 1.2ms','Out Of Memory (main)'];
     for(const prefix of ['','[info] '])assert.deepEqual(titles(rows.map(r=>prefix+r).join('\n')).sort(),['Allocation stall','Out of memory reported']);
 });
+test('a ZGC relocation stall is a critical thread stall, not a pause',()=>{
+    const start=line(.1,'Using The Z Garbage Collector'),cycle=line(1,'GC(0) Garbage Collection (Allocation Rate) 24M(37%)->8M(12%)'),stall='Relocation Stall (main) 85.200ms';
+    for(const text of [[start,cycle,line(1.1,stall)],['Using The Z Garbage Collector','GC(0) Garbage Collection (Allocation Rate) 24M(37%)->8M(12%)',stall]]){
+        const a=analyzeGc(parse(...text)),event=a.events.find(e=>e.kind==='stall');
+        assert.equal(event.durationMs,85.2);assert.equal(a.stats.pauses,0);assert.equal(a.stats.totalPauseMs,0);
+        assert.deepEqual(a.findings.map(f=>[f.severity,f.title,f.line,f.eventId]),[['critical','Relocation stall',3,event.id]]);
+    }
+    // Statistics rows and phases use similar words, but no thread waited.
+    const quiet=['         Critical: Relocation Stall     0 / 0     0 / 0   ops/s','GC(1) y: Concurrent Relocate 1.2ms','GC(1) y: Relocation Stalls: 0 0 0 0'];
+    assert.deepEqual(titles([start,cycle,...quiet.map(q=>line(2,q))].join('\n')),[]);
+    // Every recorded thread stall in the real captures has its own event and finding.
+    let relocations=0;
+    for(const c of reports.flatMap(r=>r.cases).filter(c=>c.status==='captured'&&c.collector==='zgc')){
+        const text=gcLog(c.file),a=analyzeGc(parseGcLog(text)),expected={};
+        text.split('\n').forEach((l,i)=>{const m=l.match(/\] (Allocation|Relocation) Stall \(.+\) [\d.]+ms$/);if(m)expected[i+1]=m[1]+' stall';});
+        assert.deepEqual(Object.fromEntries(a.findings.filter(f=>/ stall$/.test(f.title)).map(f=>[f.line,f.title])),expected,c.file);
+        relocations+=Object.values(expected).filter(t=>t==='Relocation stall').length;
+    }
+    assert.ok(relocations>0);
+});
 test('a signal belongs to the collection named on its line, also with only -Xlog:gc',()=>{
     let checked=0;
     for(const major of [9,10,11,12,13,14,15,16,17]){

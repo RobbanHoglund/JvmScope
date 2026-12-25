@@ -1,7 +1,7 @@
 import { panWindow } from './presentation.js';
 
 // Stable controls remain in the DOM while the main timeline redraws.
-export function createOverview({ element, plot, selection, from, to, getRange, onChange }) {
+export function createOverview({ element, plot, marker, selection, from, to, getRange, onChange }) {
     let cachedModel, drag, frame;
     const redraw = range => {
         onChange(range, false);
@@ -34,7 +34,13 @@ export function createOverview({ element, plot, selection, from, to, getRange, o
         redraw(panWindow(range, center - (range[0] + range[1]) / 2));
     });
     return {
-        update(model, range, label) {
+        update(model, range, label, focus = null) {
+            marker.hidden = !focus;
+            if (focus) {
+                const percent = value => value / Math.max(1, model.end - model.start) * 100;
+                marker.className = 'gc-overview-focus ' + focus.severity;
+                marker.style.left = percent(focus.from - model.start) + '%';marker.style.width = percent(focus.to - focus.from) + '%';
+            }
             selection.disabled = model.start === null;
             from.disabled = to.disabled = selection.disabled;
             from.value = range[0];to.value = range[1];
