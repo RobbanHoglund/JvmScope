@@ -1,0 +1,43 @@
+9296
+2026-12-29T12:17:27.905492900Z
+27+35-FR
+
+#3 "main" RUNNABLE 2026-12-29T12:17:27.918495800Z
+    at java.base/jdk.internal.vm.ThreadSnapshot.create(Native Method)
+    at java.base/jdk.internal.vm.ThreadSnapshot.of(ThreadSnapshot.java:63)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThread(ThreadDumper.java:181)
+    at java.base/jdk.internal.vm.ThreadDumper.lambda$dumpThreads$0(ThreadDumper.java:176)
+    at java.base/java.util.stream.ReferencePipeline$2$1.accept(ReferencePipeline.java:197)
+    at java.base/java.util.Spliterators$ArraySpliterator.forEachRemaining(Spliterators.java:1024)
+    at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570)
+    at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560)
+    at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.forEachRemaining(StreamSpliterators.java:315)
+    at java.base/java.util.stream.Streams$ConcatSpliterator.forEachRemaining(Streams.java:734)
+    at java.base/java.util.stream.ReferencePipeline$Head.forEach(ReferencePipeline.java:803)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:176)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:172)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:155)
+    at jdk.management/com.sun.management.internal.HotSpotDiagnostic.dumpThreads(HotSpotDiagnostic.java:162)
+    at jdk.management/com.sun.management.internal.HotSpotDiagnostic.dumpThreads(HotSpotDiagnostic.java:156)
+    at ReenterSample.main(ReenterSample.java:25)
+    - locked <java.lang.Object@11ef5a37>
+    - locked <java.lang.Object@456de924>
+
+#25 "reenter-single" BLOCKED 2026-12-29T12:17:27.921499500Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    at java.base/java.lang.Object.wait(Object.java:391)
+    at java.base/java.lang.Object.wait(Object.java:353)
+    at ReenterSample.waitOn(ReenterSample.java:11)
+    at ReenterSample.waitSingle(ReenterSample.java:9)
+    - locked <java.lang.Object@456de924>
+    at java.base/java.lang.Thread.run(Thread.java:1527)
+
+#26 "reenter-nested" BLOCKED 2026-12-29T12:17:27.921499500Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    at java.base/java.lang.Object.wait(Object.java:391)
+    at java.base/java.lang.Object.wait(Object.java:353)
+    at ReenterSample.waitOn(ReenterSample.java:11)
+    at ReenterSample.waitNested(ReenterSample.java:10)
+    - locked <java.lang.Object@11ef5a37>
+    - locked <java.lang.Object@2f2c9b19>
+    at java.base/java.lang.Thread.run(Thread.java:1527)

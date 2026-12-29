@@ -1,0 +1,89 @@
+35020
+2026-12-29T13:21:33.856659200Z
+27+35-FR
+
+#3 "main" RUNNABLE 2026-12-29T13:21:33.866661700Z
+    at java.base/jdk.internal.vm.ThreadSnapshot.create(Native Method)
+    at java.base/jdk.internal.vm.ThreadSnapshot.of(ThreadSnapshot.java:63)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThread(ThreadDumper.java:181)
+    at java.base/jdk.internal.vm.ThreadDumper.lambda$dumpThreads$0(ThreadDumper.java:176)
+    at java.base/java.util.stream.ReferencePipeline$2$1.accept(ReferencePipeline.java:197)
+    at java.base/java.util.Spliterators$ArraySpliterator.forEachRemaining(Spliterators.java:1024)
+    at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570)
+    at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560)
+    at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.forEachRemaining(StreamSpliterators.java:315)
+    at java.base/java.util.stream.Streams$ConcatSpliterator.forEachRemaining(Streams.java:734)
+    at java.base/java.util.stream.ReferencePipeline$Head.forEach(ReferencePipeline.java:803)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:176)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:172)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:155)
+    at jdk.management/com.sun.management.internal.HotSpotDiagnostic.dumpThreads(HotSpotDiagnostic.java:162)
+    at jdk.management/com.sun.management.internal.HotSpotDiagnostic.dumpThreads(HotSpotDiagnostic.java:156)
+    at WakeReasonsSample.holdAll(WakeReasonsSample.java:49)
+    at WakeReasonsSample.holdAll(WakeReasonsSample.java:56)
+    - locked <java.lang.Object@252465fb>
+    at WakeReasonsSample.holdAll(WakeReasonsSample.java:56)
+    - locked <java.lang.Object@2d88bd06>
+    at WakeReasonsSample.holdAll(WakeReasonsSample.java:56)
+    - locked <java.lang.Object@257a7019>
+    at WakeReasonsSample.holdAll(WakeReasonsSample.java:56)
+    - locked <java.lang.Object@204760b5>
+    at WakeReasonsSample.holdAll(WakeReasonsSample.java:56)
+    - locked <java.lang.Object@55d70e13>
+    at WakeReasonsSample.holdAll(WakeReasonsSample.java:56)
+    - locked <java.lang.Object@10d5826d>
+    at WakeReasonsSample.main(WakeReasonsSample.java:66)
+
+#33 "interrupted-single" virtual BLOCKED 2026-12-29T13:21:33.869658800Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    at java.base/java.lang.Object.wait(Object.java:384)
+    at WakeReasonsSample.waitOn(WakeReasonsSample.java:22)
+    - locked <java.lang.Object@2d88bd06>
+    at WakeReasonsSample.lambda$start$1(WakeReasonsSample.java:40)
+    at java.base/java.lang.VirtualThread.run(VirtualThread.java:470)
+
+#34 "interrupted-nested" virtual BLOCKED 2026-12-29T13:21:33.869658800Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    at java.base/java.lang.Object.wait(Object.java:384)
+    at WakeReasonsSample.waitOn(WakeReasonsSample.java:22)
+    - locked <java.lang.Object@252465fb>
+    at WakeReasonsSample.waitNested(WakeReasonsSample.java:31)
+    - locked <java.lang.Object@7ba4f24f>
+    at WakeReasonsSample.lambda$start$0(WakeReasonsSample.java:40)
+    at java.base/java.lang.VirtualThread.run(VirtualThread.java:470)
+
+#26 "notified-single" virtual BLOCKED 2026-12-29T13:21:33.869658800Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    at java.base/java.lang.Object.wait(Object.java:384)
+    at WakeReasonsSample.waitOn(WakeReasonsSample.java:22)
+    - locked <java.lang.Object@10d5826d>
+    at WakeReasonsSample.lambda$start$1(WakeReasonsSample.java:40)
+    at java.base/java.lang.VirtualThread.run(VirtualThread.java:470)
+
+#28 "notified-nested" virtual BLOCKED 2026-12-29T13:21:33.870658500Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    at java.base/java.lang.Object.wait(Object.java:384)
+    at WakeReasonsSample.waitOn(WakeReasonsSample.java:22)
+    - locked <java.lang.Object@55d70e13>
+    at WakeReasonsSample.waitNested(WakeReasonsSample.java:31)
+    - locked <java.lang.Object@3b9a45b3>
+    at WakeReasonsSample.lambda$start$0(WakeReasonsSample.java:40)
+    at java.base/java.lang.VirtualThread.run(VirtualThread.java:470)
+
+#29 "timed-out-single" virtual BLOCKED 2026-12-29T13:21:33.870658500Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    at java.base/java.lang.Object.wait(Object.java:384)
+    at WakeReasonsSample.waitOn(WakeReasonsSample.java:22)
+    - locked <java.lang.Object@204760b5>
+    at WakeReasonsSample.lambda$start$1(WakeReasonsSample.java:40)
+    at java.base/java.lang.VirtualThread.run(VirtualThread.java:470)
+
+#31 "timed-out-nested" virtual BLOCKED 2026-12-29T13:21:33.870658500Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    at java.base/java.lang.Object.wait(Object.java:384)
+    at WakeReasonsSample.waitOn(WakeReasonsSample.java:22)
+    - locked <java.lang.Object@257a7019>
+    at WakeReasonsSample.waitNested(WakeReasonsSample.java:31)
+    - locked <java.lang.Object@7699a589>
+    at WakeReasonsSample.lambda$start$0(WakeReasonsSample.java:40)
+    at java.base/java.lang.VirtualThread.run(VirtualThread.java:470)

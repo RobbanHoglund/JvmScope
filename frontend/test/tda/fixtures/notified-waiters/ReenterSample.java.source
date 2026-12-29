@@ -1,0 +1,34 @@
+import java.nio.file.*;
+import com.sun.management.HotSpotDiagnosticMXBean;
+import java.lang.management.ManagementFactory;
+
+/** Notified Object.wait() threads that are BLOCKED while they re-enter the monitor. */
+public class ReenterSample {
+    static final Object single = new Object(), inner = new Object(), outer = new Object();
+
+    static void waitSingle() { synchronized (single) { waitOn(single); } }
+    static void waitNested() { synchronized (outer) { synchronized (inner) { waitOn(inner); } } }
+    static void waitOn(Object lock) { try { lock.wait(); } catch (InterruptedException e) { throw new RuntimeException(e); } }
+
+    public static void main(String[] args) throws Exception {
+        Path dir = Path.of(args[0]).toAbsolutePath();
+        String tag = args[1];
+        Thread a = Thread.ofPlatform().name("reenter-single").daemon().start(ReenterSample::waitSingle);
+        Thread b = Thread.ofPlatform().name("reenter-nested").daemon().start(ReenterSample::waitNested);
+        while (a.getState() != Thread.State.WAITING || b.getState() != Thread.State.WAITING) Thread.sleep(10);
+        var bean = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
+        synchronized (single) {
+            synchronized (inner) {
+                single.notifyAll();
+                inner.notifyAll();
+                while (a.getState() != Thread.State.BLOCKED || b.getState() != Thread.State.BLOCKED) Thread.sleep(10);
+                bean.dumpThreads(dir.resolve(tag + ".txt").toString(), HotSpotDiagnosticMXBean.ThreadDumpFormat.TEXT_PLAIN);
+                bean.dumpThreads(dir.resolve(tag + ".json").toString(), HotSpotDiagnosticMXBean.ThreadDumpFormat.JSON);
+                Process p = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "jcmd").toString(),
+                        String.valueOf(ProcessHandle.current().pid()), "Thread.print", "-l")
+                        .redirectOutput(dir.resolve(tag + "-print.txt").toFile()).redirectErrorStream(true).start();
+                p.waitFor();
+            }
+        }
+    }
+}

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { analyzeThreadDumpData } from '../../assets/javautils/tda/analysis.js';
+import { describeLockCoverage } from '../../assets/javautils/tda/lock-coverage.js';
 import { deadlockDiagrams } from '../../assets/javautils/tda/relationship-diagram.js';
 import { evaluateSelectorOrEventLoopPattern, eventLoopWaitReason, isGenericSelectorOrEventLoopThread } from '../../assets/javautils/tda/generic-classification.js';
 import { analyzeThreadDump, parseDeadlocks } from '../../assets/javautils/tda/parser.js';
@@ -25,6 +26,10 @@ test('a real deadlock through JNI MonitorEnter is reported with both participant
         [[['jni-0', 'jni-1'], ['jni-1', 'jni-0']]]);
     assert.deepEqual(snapshot.threads.filter(thread => thread.isDeadlocked).map(thread => thread.threadName).sort(), ['jni-0', 'jni-1']);
     assert.ok(snapshot.deadlocks[0].threads.every(item => /^0x/.test(item.waitingLockId)));
+    for (const thread of snapshot.threads.filter(item => item.isDeadlocked)) {
+        assert.equal(thread.blockerMissing, false, 'the deadlock report names the monitor and its owner');
+        assert.doesNotMatch(describeLockCoverage(thread), /does not name|unknown/);
+    }
     const [finding] = snapshot.smartAnalysis.findings;
     assert.equal(finding.id, 'confirmed-deadlock');
     assert.equal(finding.severity, 'critical');

@@ -1,0 +1,69 @@
+import com.sun.management.HotSpotDiagnosticMXBean;
+import com.sun.management.HotSpotDiagnosticMXBean.ThreadDumpFormat;
+import java.lang.management.ManagementFactory;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+
+/**
+ * Object.wait() ends in three ways: notified, timed out or interrupted. Main holds every
+ * monitor in the dump, so each thread is BLOCKED while it re-enters. A '-nested' thread
+ * also holds an outer monitor. Usage: WakeReasonsSample platform|virtual output-file
+ */
+public class WakeReasonsSample {
+    static final CountDownLatch READY = new CountDownLatch(6);
+
+    record Waiter(String name, Object lock, Thread thread) { }
+
+    static void waitOn(Object lock, long millis) {
+        synchronized (lock) {
+            READY.countDown();
+            try {
+                lock.wait(millis);
+            } catch (InterruptedException expected) {
+                // The thread has re-entered the monitor here.
+            }
+        }
+    }
+
+    static void waitNested(Object outer, Object lock, long millis) {
+        synchronized (outer) {
+            waitOn(lock, millis);
+        }
+    }
+
+    static Waiter start(boolean virtual, String reason, boolean nested) {
+        Object lock = new Object();
+        Object outer = new Object();
+        long millis = reason.equals("timed-out") ? 700 : 0;
+        String name = reason + (nested ? "-nested" : "-single");
+        Runnable task = nested ? () -> waitNested(outer, lock, millis) : () -> waitOn(lock, millis);
+        Thread thread = virtual ? Thread.ofVirtual().name(name).start(task) : Thread.ofPlatform().daemon().name(name).start(task);
+        return new Waiter(name, lock, thread);
+    }
+
+    static void holdAll(List<Waiter> waiters, String output) throws Exception {
+        if (waiters.isEmpty()) {
+            Thread.sleep(1200);
+            ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class)
+                .dumpThreads(Path.of(output).toAbsolutePath().toString(), ThreadDumpFormat.TEXT_PLAIN);
+            return;
+        }
+        Waiter waiter = waiters.getFirst();
+        synchronized (waiter.lock()) {
+            if (waiter.name().startsWith("notified")) waiter.lock().notifyAll();
+            if (waiter.name().startsWith("interrupted")) waiter.thread().interrupt();
+            holdAll(waiters.subList(1, waiters.size()), output);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        boolean virtual = args[0].equals("virtual");
+        List<Waiter> waiters = List.of("notified", "timed-out", "interrupted").stream()
+            .flatMap(reason -> List.of(start(virtual, reason, false), start(virtual, reason, true)).stream()).toList();
+        READY.await();
+        Thread.sleep(200);
+        holdAll(waiters, args[1]);
+        System.exit(0);
+    }
+}

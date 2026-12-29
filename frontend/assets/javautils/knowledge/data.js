@@ -11,6 +11,7 @@ const release25 = 'https://www.oracle.com/java/technologies/javase/25-relnote-is
 const release26 = 'https://www.oracle.com/java/technologies/javase/26-relnote-issues.html';
 const release27 = 'https://www.oracle.com/java/technologies/javase/27-relnote-issues.html';
 const fileDump28 = 'https://github.com/openjdk/jdk/commit/5608271b38459abdd0c691230fb0896faa131f64';
+const reenter29 = 'https://github.com/openjdk/jdk/commit/b6ed510087ed840d4915b85e0d6c2e160f3a863c';
 const oracleMonitor25 = 'https://www.oracle.com/java/technologies/javase/25-0-5-1-relnotes.html';
 const checked = '2026-10-06';
 const corrected = '2026-10-07';
@@ -18,11 +19,12 @@ const hotspot7Flags = 'https://github.com/openjdk/jdk7u/blob/jdk7u80-b15/hotspot
 const hotspot8Flags = 'https://github.com/openjdk/jdk8u/blob/jdk8-b132/hotspot/src/share/vm/runtime/globals.hpp';
 export const SOURCE_TITLES = {
     [fileDump28]: 'OpenJDK JDK-8394915: thread object identity and CPU time in file dumps',
+    [reenter29]: 'OpenJDK JDK-8399622: monitors in thread dumps after Object.wait()',
     [oracleMonitor25]: 'Oracle JDK 25.0.5.1 release notes and 25.0.5.1.1 monitor fix',
     [hotspot7Flags]: 'OpenJDK 7u80 HotSpot flag definitions',
     [hotspot8Flags]: 'OpenJDK 8 HotSpot flag definitions',
     [release25]: 'JDK 25 release notes: file-dump locks and deprecated class-pointer option',
-    [release26]: 'JDK 26 release notes: park-blocker owner',
+    [release26]: 'JDK 26 release notes: park-blocker owner and the G1 overhead limit',
     [release27]: 'JDK 27 release notes: JSON schema v2 and obsolete class-pointer option',
     [fileSchema]: 'OpenJDK 27 JSON thread-dump schema',
     [jcmd]: 'JDK 27 jcmd commands and collection impact',
@@ -105,12 +107,12 @@ export function collectionEvidence({format,version,vm='hotspot'}={}) {
 }
 
 export const ARTICLES = [
-    {id:'thread-dumps',title:'Collect the right thread dump',minVersion:7,topics:['diagnostics','threads'],features:['file-dump','file-dump-evidence','file-dump-carrier','file-dump-json'],sources:[jcmd,fileSchema,fileDump28,jep(444),release25,release26,release27],verifiedDate:'2026-11-29',blocks:GUIDES['thread-dumps'],collection:true,
+    {id:'thread-dumps',title:'Collect the right thread dump',minVersion:7,topics:['diagnostics','threads'],features:['file-dump','file-dump-evidence','file-dump-carrier','file-dump-json'],sources:[jcmd,fileSchema,fileDump28,reenter29,jep(444),release25,release26,release27],verifiedDate:'2026-12-29',blocks:GUIDES['thread-dumps'],collection:true,
         summary:'Match collection scope and format to the question; a text filename does not identify the diagnostic format.',
         does:'jstack and jcmd Thread.print produce classical HotSpot text with stacks and available lock observations. Thread.print -l requests ownable synchronizers; -e requests extended information where supported. These commands do not produce the same layout as Thread.dump_to_file plain text.',
         versions:'Java 7–27 classical format families are a JvmScope target, not universal vendor certification. File-dump command availability, per-thread evidence and JSON identifier types are separate capabilities in the selected-version table. Their release transitions are shared with the upgrade comparison. Check section B for the selected runtime and format.',
         benefits:'Use classical dumps for explicit platform-thread lock ownership and CPU counters when actually printed. Use file dumps to see virtual-thread workloads, including threads not mounted when sampled. A sequence from the same incident can reveal repeated observed dependencies without a historical baseline.',
-        limits:'File dump threads are sampled separately: a graph cycle is not an atomic JVM-confirmed deadlock. Java 21–27 file dumps lack CPU/allocation counters. In JDK 28 EA builds with JDK-8394915, a platform thread can report cumulative CPU time in nanoseconds. Unobserved threads/fields are not zero values. Different VM families or vendor updates can differ; do not infer an owner from Object.wait notification waits.',
+        limits:'File dump threads are sampled separately: a graph cycle is not an atomic JVM-confirmed deadlock. Java 21–27 file dumps lack CPU/allocation counters. In JDK 28 EA builds with JDK-8394915, a platform thread can report cumulative CPU time in nanoseconds. Unobserved threads/fields are not zero values. Java 25–27 file dumps do not name the monitor that a thread re-enters after Object.wait(); the owner of such a BLOCKED thread can be unknown, which does not mean absent. Thread.print names it for platform threads. Different VM families or vendor updates can differ; do not infer an owner from Object.wait notification waits.',
         check:'Record java -version, VM/vendor, host/process context, collection command and its options. Ask the target with jcmd <pid> help Thread.print and help Thread.dump_to_file. Keep source timestamps and the PID prefix. Use the target JDK tools and access requirements; collection has runtime impact.',
         measure:'Compare parsing warnings, scope and raw evidence before interpreting changes. For lock problems collect multiple comparable dumps while the symptom occurs. For CPU or latency add a timed CPU profile/JFR and request traces; a stack alone cannot establish cost.',
     },
@@ -159,7 +161,7 @@ export const ARTICLES = [
         check:'Inspect the target VM flags and startup information for compact headers, object-reference compression, object alignment, heap size and collector. UseCompressedClassPointers is deprecated in HotSpot 25–26 and obsolete/ignored in 27; it is not a current mode switch in 27. Keep class-pointer compression separate from UseCompressedOops and check the exact vendor/build.',
         measure:'Measure actual aligned object sizes/live set, process memory, GC frequency, throughput and latency on a representative object population. An upgrade comparison identifies configuration changes to test; it does not promise the user a speedup.',
     },
-    {id:'gc-memory',title:'GC, heap and process memory before tuning',minVersion:7,topics:['gc','memory','diagnostics'],features:['unified-gc','g1-default'],blocks:GUIDES['gc-memory'],verifiedDate:'2026-10-18',sources:[jep(271),jep(248),jep(523),jcmd,'https://docs.oracle.com/en/java/javase/25/gctuning/introduction-garbage-collection-tuning.html'],
+    {id:'gc-memory',title:'GC, heap and process memory before tuning',minVersion:7,topics:['gc','memory','diagnostics'],features:['unified-gc','g1-default'],blocks:GUIDES['gc-memory'],verifiedDate:'2026-12-29',sources:[jep(271),jep(248),jep(523),release26,jcmd,'https://docs.oracle.com/en/java/javase/25/gctuning/introduction-garbage-collection-tuning.html'],
         summary:'Heap use, native memory and resident process memory are not the same measurement.',
         does:'The heap holds Java objects; process memory also includes stacks, code, metadata, native allocations and mapped/shared regions. Reserved and committed VM memory differ from OS residency and container-accounted memory. GC logs describe collector activity, not all causes of response latency.',
         versions:'Across Java 7–27 use target-specific collection guidance. JDK 9 introduced unified GC logging (JEP 271) and G1 became default on specified server configurations (JEP 248). In JDK 27, JEP 523 makes G1 the upstream HotSpot default in all environments, including constrained and single-processor configurations that could previously select Serial GC. Explicit collector flags override this default; verify vendor/build differences. Older logging flags and parsers cannot be assumed compatible with -Xlog output.',

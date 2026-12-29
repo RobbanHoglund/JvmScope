@@ -44,6 +44,8 @@ export function annotateDeadlocks(threads, cycles) {
                     deadlockWaitingLockId: item.waitingLockId,
                     deadlockWaitingLockType: item.waitingLockType,
                 });
+                // JNI MonitorEnter leaves no lock line in the stack, but the report names the monitor.
+                if (item.waitingLockId) waiter.thread.blockerMissing = false;
             }
             if (owner.thread) {
                 Object.assign(owner.thread, {

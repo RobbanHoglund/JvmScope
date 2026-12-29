@@ -1,0 +1,10 @@
+/** Fills the heap with a linked list, so that each collection frees less and nearly all time goes to GC. */
+public class OverheadSample {
+    static final class Node { final Node next; final long a = 1, b = 2; Node(Node next) { this.next = next; } }
+    public static void main(String[] args) {
+        Node head = null;
+        try { while (true) { head = new Node(head); for (int i = 0; i < 4; i++) sink = new long[2]; } }
+        catch (OutOfMemoryError e) { head = null; System.out.println("CAUGHT " + e.getMessage()); }
+    }
+    static volatile Object sink;
+}

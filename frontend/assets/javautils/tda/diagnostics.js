@@ -37,6 +37,11 @@ const MONITOR_CONTENTION = evidence(
     'JVM thread state BLOCKED with an explicit monitor identifier.',
     'Describes the observed snapshot only; it does not establish duration or application impact.',
 );
+const UNNAMED_MONITOR = evidence(
+    'fact',
+    'JVM thread state BLOCKED without a monitor identifier.',
+    'The monitor and its owner are unknown. Some JDK versions leave them out for a thread that re-enters its monitor after Object.wait().',
+);
 const OBSERVED_LOCK_CONTENTION = evidence(
     'fact',
     'The JVM dump explicitly lists a monitor-enter or synchronizer wait with a lock identifier.',
@@ -121,6 +126,7 @@ const LIVELOCK_HEURISTIC = evidence(
 const CATALOG = Object.freeze({
     deadlock: JVM_DEADLOCK,
     'monitor-contention': MONITOR_CONTENTION,
+    'unnamed-monitor-contention': UNNAMED_MONITOR,
     'observed-lock-contention': OBSERVED_LOCK_CONTENTION,
     'confirmed-lock-hold': CONFIRMED_LOCK_HOLD,
     'carrier-thread': CARRIER_MARKER,

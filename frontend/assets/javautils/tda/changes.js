@@ -16,6 +16,7 @@ function text(value) {
 function comparableLocks(thread, property) {
     // Without knowing which monitor Object.wait() released, neither list is complete.
     if (thread?.lockDataAvailable === false || thread?.unresolvedReleasedMonitors?.length) return null;
+    if (property === 'waitingLocks' && thread?.blockerMissing) return null;
     return Array.isArray(thread?.[property]) ? thread[property] : null;
 }
 

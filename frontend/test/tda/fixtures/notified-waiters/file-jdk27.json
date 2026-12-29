@@ -1,0 +1,179 @@
+{
+  "threadDump": {
+    "formatVersion": 2,
+    "processId": 9296,
+    "time": "2026-12-29T12:17:27.930495700Z",
+    "runtimeVersion": "27+35-FR",
+    "threadContainers": [
+      {
+        "container": "<root>",
+        "parent": null,
+        "owner": null,
+        "threads": [
+          {
+            "tid": 3,
+            "time": "2026-12-29T12:17:27.931496300Z",
+            "name": "main",
+            "state": "RUNNABLE",
+            "stack": [
+              "java.base\/jdk.internal.vm.ThreadSnapshot.create(Native Method)",
+              "java.base\/jdk.internal.vm.ThreadSnapshot.of(ThreadSnapshot.java:63)",
+              "java.base\/jdk.internal.vm.ThreadDumper.dumpThread(ThreadDumper.java:348)",
+              "java.base\/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:323)",
+              "java.base\/jdk.internal.vm.ThreadDumper.dumpThreadsToJson(ThreadDumper.java:294)",
+              "java.base\/jdk.internal.vm.ThreadDumper.dumpThreadsToJson(ThreadDumper.java:245)",
+              "jdk.management\/com.sun.management.internal.HotSpotDiagnostic.dumpThreads(HotSpotDiagnostic.java:163)",
+              "jdk.management\/com.sun.management.internal.HotSpotDiagnostic.dumpThreads(HotSpotDiagnostic.java:156)",
+              "ReenterSample.main(ReenterSample.java:26)"
+            ],
+            "monitorsOwned": [
+              {
+                "depth": 8,
+                "locks": [
+                  "java.lang.Object@11ef5a37",
+                  "java.lang.Object@456de924"
+                ]
+              }
+            ]
+          },
+          {
+            "tid": 13,
+            "time": "2026-12-29T12:17:27.934502500Z",
+            "name": "Reference Handler",
+            "state": "RUNNABLE",
+            "stack": [
+              "java.base\/java.lang.ref.Reference.waitForReferencePendingList(Native Method)",
+              "java.base\/java.lang.ref.Reference.processPendingReferences(Reference.java:240)",
+              "java.base\/java.lang.ref.Reference$ReferenceHandler.run(Reference.java:202)"
+            ]
+          },
+          {
+            "tid": 14,
+            "time": "2026-12-29T12:17:27.935503Z",
+            "name": "Finalizer",
+            "state": "WAITING",
+            "waitingOn": "java.lang.Object@42dc99ec",
+            "stack": [
+              "java.base\/java.lang.Object.wait0(Native Method)",
+              "java.base\/java.lang.Object.wait(Object.java:391)",
+              "java.base\/java.lang.Object.wait(Object.java:353)",
+              "java.base\/java.lang.ref.ReferenceQueue.remove0(ReferenceQueue.java:136)",
+              "java.base\/java.lang.ref.ReferenceQueue.remove(ReferenceQueue.java:214)",
+              "java.base\/java.lang.ref.Finalizer$FinalizerThread.run(Finalizer.java:165)"
+            ],
+            "monitorsOwned": [
+              {
+                "depth": 4,
+                "locks": [
+                  "java.lang.Object@42dc99ec"
+                ]
+              }
+            ]
+          },
+          {
+            "tid": 15,
+            "time": "2026-12-29T12:17:27.935503Z",
+            "name": "Signal Dispatcher",
+            "state": "RUNNABLE",
+            "stack": [
+            ]
+          },
+          {
+            "tid": 16,
+            "time": "2026-12-29T12:17:27.935503Z",
+            "name": "Attach Listener",
+            "state": "RUNNABLE",
+            "stack": [
+            ]
+          },
+          {
+            "tid": 23,
+            "time": "2026-12-29T12:17:27.935503Z",
+            "name": "Notification Thread",
+            "state": "RUNNABLE",
+            "stack": [
+            ]
+          },
+          {
+            "tid": 24,
+            "time": "2026-12-29T12:17:27.936504200Z",
+            "name": "Common-Cleaner",
+            "state": "TIMED_WAITING",
+            "waitingOn": "java.lang.Object@4fe570b5",
+            "stack": [
+              "java.base\/java.lang.Object.wait0(Native Method)",
+              "java.base\/java.lang.Object.wait(Object.java:391)",
+              "java.base\/java.lang.ref.ReferenceQueue.remove0(ReferenceQueue.java:122)",
+              "java.base\/java.lang.ref.ReferenceQueue.remove(ReferenceQueue.java:200)",
+              "java.base\/jdk.internal.ref.CleanerImpl.run(CleanerImpl.java:146)",
+              "java.base\/java.lang.Thread.run(Thread.java:1527)",
+              "java.base\/jdk.internal.misc.InnocuousThread.run(InnocuousThread.java:148)"
+            ],
+            "monitorsOwned": [
+              {
+                "depth": 3,
+                "locks": [
+                  "java.lang.Object@4fe570b5"
+                ]
+              }
+            ]
+          },
+          {
+            "tid": 25,
+            "time": "2026-12-29T12:17:27.936504200Z",
+            "name": "reenter-single",
+            "state": "BLOCKED",
+            "stack": [
+              "java.base\/java.lang.Object.wait0(Native Method)",
+              "java.base\/java.lang.Object.wait(Object.java:391)",
+              "java.base\/java.lang.Object.wait(Object.java:353)",
+              "ReenterSample.waitOn(ReenterSample.java:11)",
+              "ReenterSample.waitSingle(ReenterSample.java:9)",
+              "java.base\/java.lang.Thread.run(Thread.java:1527)"
+            ],
+            "monitorsOwned": [
+              {
+                "depth": 4,
+                "locks": [
+                  "java.lang.Object@456de924"
+                ]
+              }
+            ]
+          },
+          {
+            "tid": 26,
+            "time": "2026-12-29T12:17:27.937502600Z",
+            "name": "reenter-nested",
+            "state": "BLOCKED",
+            "stack": [
+              "java.base\/java.lang.Object.wait0(Native Method)",
+              "java.base\/java.lang.Object.wait(Object.java:391)",
+              "java.base\/java.lang.Object.wait(Object.java:353)",
+              "ReenterSample.waitOn(ReenterSample.java:11)",
+              "ReenterSample.waitNested(ReenterSample.java:10)",
+              "java.base\/java.lang.Thread.run(Thread.java:1527)"
+            ],
+            "monitorsOwned": [
+              {
+                "depth": 4,
+                "locks": [
+                  "java.lang.Object@11ef5a37",
+                  "java.lang.Object@2f2c9b19"
+                ]
+              }
+            ]
+          }
+        ],
+        "threadCount": 9
+      },
+      {
+        "container": "java.util.concurrent.ThreadPoolExecutor@1f32e575",
+        "parent": "<root>",
+        "owner": null,
+        "threads": [
+        ],
+        "threadCount": 0
+      }
+    ]
+  }
+}

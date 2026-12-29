@@ -1410,7 +1410,7 @@ function renderTableRows() {
                   </td>
 
                   <td${tooltipAttr(t.javaState || '—')}>${stateBadge(t.javaState)}</td>
-                  <td${tooltipAttr([describeLockCoverage(t), ...(t.heldLocks || []).map(l => `${l.lockId || '—'}${l.lockType ? ` (${l.lockType})` : ''}`)].join('\n'))}><span class="tda-technical-locks">${locksHeldBadge(t)}</span><span class="tda-compact-locks">${t.lockDataAvailable ? `${(t.waitingLocks || []).length} waits · ${(t.heldLocks || []).length} held` : 'Not reported'}</span></td>
+                  <td${tooltipAttr([describeLockCoverage(t), ...(t.heldLocks || []).map(l => `${l.lockId || '—'}${l.lockType ? ` (${l.lockType})` : ''}`)].join('\n'))}><span class="tda-technical-locks">${locksHeldBadge(t)}</span><span class="tda-compact-locks">${t.lockDataAvailable ? `${t.blockerMissing ? 'monitor not named' : `${(t.waitingLocks || []).length} waits`} · ${(t.heldLocks || []).length} held` : 'Not reported'}</span></td>
                   <td${tooltipAttr(t.isDeadlocked ? 'Confirmed Java deadlock' : 'Not confirmed by source; absence is not established')}>${deadlockBadge(t.isDeadlocked)}</td>
                   <td${tooltipAttr(t.daemon == null ? 'Daemon status not provided by this dump format' : t.daemon ? 'Daemon thread' : 'Not daemon')}>${t.daemon == null ? '—' : badgeYesNo(t.daemon)}</td>
 
@@ -3530,6 +3530,15 @@ function lockObservationLabel(kind) {
     return labels[kind] || 'Lock observation';
 }
 
+function renderUnnamedBlocker() {
+    return `
+        <div class="thread-details-card">
+            <div class="thread-details-card-header"><h3>Waiting for</h3></div>
+            <div class="thread-details-card-body"><p class="thread-details-empty-state">Monitor not named in the dump. The thread is BLOCKED, but its lock owner is unknown.</p></div>
+        </div>
+    `;
+}
+
 function renderLockObservations(title, locks) {
     if (!Array.isArray(locks) || locks.length === 0) return '';
 
@@ -3756,6 +3765,7 @@ function renderThreadDetailsTabMarkup(model) {
             const assessmentHtml = renderLockAssessmentCard({ lockAssessment: lockEvidence.assessment });
             const evidenceHtml = [
                 assessmentHtml,
+                lockEvidence.blockerMissing ? renderUnnamedBlocker() : '',
                 renderLockObservations('Waiting for', waitingLocks),
                 renderLockObservations('Observed held monitors and synchronizers', heldLocks),
             ].filter(Boolean).join('');
