@@ -183,6 +183,21 @@ export function readJsonThreadDump(source) {
     return { threads, time: dump.time, processId: dump.processId, runtimeVersion: dump.runtimeVersion, skipped, collectionIncomplete };
 }
 
+/**
+ * Whether '- locked' lines and monitorsOwned still include the monitor that
+ * Object.wait() released. JDK-8361926 (28+18) removed it. Returns null when the
+ * recorded runtime does not tell.
+ */
+export function listsReleasedMonitor(runtimeVersion) {
+    const version = String(runtimeVersion ?? '').trim();
+    const feature = Number(version.match(/^\d+/)?.[0]);
+    if (!feature) return null;
+    if (feature !== 28) return feature < 28;
+    if (/^28\.\d/.test(version)) return false;
+    const build = version.match(/^28(?:-(?:ea|beta))?\+(\d+)/)?.[1];
+    return build === undefined ? null : Number(build) < 18;
+}
+
 /** Resolve only a wait in the actual JDK Thread.join implementation.
  * Object.wait on a Thread instance, LockSupport.park, and a join frame
  * farther down an application stack are not enough. File dumps sample

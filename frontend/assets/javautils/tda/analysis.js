@@ -1131,6 +1131,18 @@ function classifyThreadScenario(thread, cpuThresholds) {
         return;
     }
 
+    // An Object.wait() frame below does not make this a wait for a notification.
+    if (thread.blockerMissing) {
+        setScenario(
+            'unnamed-monitor-contention',
+            'Blocked, monitor not named',
+            'BLOCKED on a monitor that the dump does not name',
+            'high',
+            'medium'
+        );
+        return;
+    }
+
     // 4–9. Generic JVM and standard-library synchronization paths.
     const synchronizationPatterns = evaluateSynchronizationPatterns(thread);
     const synchronizationScenario = synchronizationPatterns.primary;

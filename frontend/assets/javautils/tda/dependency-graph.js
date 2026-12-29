@@ -99,7 +99,7 @@ function createThreadNode(thread, index) {
         jvmId: thread?.jvmId ?? null,
         nativeIdDec: thread?.nativeIdDec ?? null,
         locksHeldCount: thread?.lockDataAvailable === false ? null : (thread?.heldLocks?.length || 0),
-        waitingLockCount: thread?.lockDataAvailable === false ? null : (thread?.waitingLocks?.length || 0),
+        waitingLockCount: thread?.lockDataAvailable === false || thread?.blockerMissing ? null : (thread?.waitingLocks?.length || 0),
         findingCount: Array.isArray(thread?.findings) ? thread.findings.length : 0,
         scenarioKey: text(thread?.scenarioKey) || null,
         scenarioLabel: text(thread?.scenarioLabel) || null,

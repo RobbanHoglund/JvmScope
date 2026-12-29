@@ -6,7 +6,7 @@ import { allocationCounterBounds } from './allocation-metrics.js';
  * parser behavior can be characterized with Node's built-in test runner.
  */
 
-import { parseFileThreadHeader, parseModernLockLine, readJsonThreadDump, resolveJsonCarriers, resolveThreadJoins } from './dump-to-file.js';
+import { listsReleasedMonitor, parseFileThreadHeader, parseModernLockLine, readJsonThreadDump, resolveJsonCarriers, resolveThreadJoins } from './dump-to-file.js';
 import { assignThreadSourceKeys } from './identity.js';
 import { parseSnapshotTimestamp } from './time-quality.js';
 import { classicRuntimeInfo, fileRuntimeInfo } from './runtime-info.js';
@@ -102,24 +102,32 @@ export function relockKind(thread) {
 // A JIT-compiled Object.wait() has no locals, so HotSpot cannot name the monitor
 // ('<no object reference available>', or no line at all before JDK 9). The frames
 // below still say '- locked' although exactly one of those monitors is released.
-function resolveReleasedMonitor(thread) {
+// Before JDK-8399622, file dumps do not name the monitor that a thread is BLOCKED
+// on when it re-enters after a notification, a timeout or an interrupt. From 28+18
+// they do not list it as locked either, so a listed monitor is then a different one,
+// which the thread holds.
+function resolveReleasedMonitor(thread, releasedIsListed) {
     thread.unresolvedReleasedMonitors = [];
+    thread.releasedMonitorMayBeUnlisted = false;
     if (!['WAITING', 'TIMED_WAITING', 'BLOCKED'].includes(thread.javaState)
         || !OBJECT_WAIT_FRAME.test(thread.topFrame || '')
         || thread.waitingLocks.some(lock => lock.kind.startsWith('monitor-'))) return;
+    const reentersInFileDump = thread.format === 'hotspot-file-text' && thread.javaState === 'BLOCKED';
+    if (reentersInFileDump && releasedIsListed === false) return;
     const listed = [...new Map(thread.lockedMonitors.map(lock => [lock.lockId.toLowerCase(), lock])).values()];
-    if (listed.length === 1) {
+    if (listed.length === 1 && !(reentersInFileDump && releasedIsListed === null)) {
         const released = { ...listed[0], kind: relockKind(thread), inferredFromWait: true };
         thread.waitingLocks.push(released);
         if (released.kind === 'monitor-enter') thread.waitingToLock = released;
-    } else if (listed.length > 1) {
-        // The dump does not say which one was released, so claim neither hold.
+    } else if (listed.length) {
+        // The dump does not say which one was released, so claim no hold.
         thread.unresolvedReleasedMonitors = listed;
+        thread.releasedMonitorMayBeUnlisted = reentersInFileDump && releasedIsListed === null;
         thread.lockedMonitors = [];
     }
 }
 
-function extractThreadLocks(thread) {
+function extractThreadLocks(thread, releasedIsListed) {
     thread.waitingToLock = null;
     thread.lockedMonitors = [];
     thread.ownedSynchronizers = [];
@@ -196,7 +204,12 @@ function extractThreadLocks(thread) {
         }
     }
 
-    resolveReleasedMonitor(thread);
+    // HotSpot prints 'waiting on' for Object.wait() in both states. A BLOCKED thread
+    // no longer waits for a signal and competes for that monitor. JDK 8 has no other wording.
+    const reentered = thread.javaState === 'BLOCKED' && !thread.waitingToLock
+        && thread.waitingLocks.find(lock => lock.kind === 'monitor-wait');
+    if (reentered) thread.waitingToLock = Object.assign(reentered, { kind: 'monitor-enter', reentersAfterWait: true });
+    resolveReleasedMonitor(thread, releasedIsListed);
     // JDK 9-11 print the same Object.wait monitor in more than one frame.
     thread.waitingLocks = [...new Map(thread.waitingLocks
         .map(lock => [`${lock.kind}|${lock.lockId.toLowerCase()}`, lock])).values()];
@@ -512,7 +525,7 @@ export function parseThreadHeader(rawHeaderLine) {
  * Parses HotSpot Thread.print/jstack and Thread.dump_to_file text/JSON.
  * Missing source fields remain unavailable; JSON keeps original source ranges.
  */
-export function parseThreadDump(text, { snapshotIndex = 0, diagnostics = null, splitMounted = true } = {}) {
+export function parseThreadDump(text, { snapshotIndex = 0, diagnostics = null, splitMounted = true, runtimeVersion = null } = {}) {
     const source = String(text || '').replaceAll('\r\n', '\n').replaceAll('\r', '\n').replace(/^\uFEFF/, '');
     const json = readJsonThreadDump(source);
     if (json) {
@@ -522,7 +535,7 @@ export function parseThreadDump(text, { snapshotIndex = 0, diagnostics = null, s
             diagnostics.collectionIncomplete = Boolean(json.collectionIncomplete);
         }
         return resolveThreadJoins(resolveJsonCarriers(assignThreadSourceKeys(json.threads.map(record => {
-            const thread = parseThreadDump(record.analysisText, { snapshotIndex })[0];
+            const thread = parseThreadDump(record.analysisText, { snapshotIndex, runtimeVersion: json.runtimeVersion })[0];
             thread.format = 'hotspot-file-json';
             thread.threadName = record.value.name;
             thread.threadObj = record.threadObj;
@@ -559,8 +572,11 @@ export function parseThreadDump(text, { snapshotIndex = 0, diagnostics = null, s
         current.topFrame = current.topFrame || '';
         extractCarrierVirtualThreadInfo(current);
         const virtual = splitMounted ? splitMountedVirtualThread(current, snapshotIndex) : null;
-        extractThreadLocks(current);
+        extractThreadLocks(current, listsReleasedMonitor(runtimeVersion));
         extractClassInitialization(current);
+        // The JVM reports the state, but not which monitor it concerns.
+        current.blockerMissing = current.javaState === 'BLOCKED' && !current.waitingToLock
+            && !current.classInitializationWaits.length;
         current.locksHeldCount = current.heldLocks.length;
         threads.push(current);
         if (virtual) threads.push(virtual);
@@ -911,7 +927,7 @@ export function analyzeThreadDump(text, { snapshotIndexOffset = 0 } = {}) {
     const snapshots = splitThreadDumpSnapshots(sourceText).map(value => {
         const snapshot = { ...value, index: value.index + snapshotIndexOffset };
         const diagnostics = {};
-        const parsedThreads = parseThreadDump(snapshot.rawText, { snapshotIndex: snapshot.index, diagnostics });
+        const parsedThreads = parseThreadDump(snapshot.rawText, { snapshotIndex: snapshot.index, diagnostics, runtimeVersion: snapshot.runtime?.runtimeVersion });
         const headerOnlyVmThreads = parsedThreads.filter(thread =>
             thread.rawBlock.slice(1).every(line => !String(line || '').trim())
             && thread.jvmId == null && (thread.prio == null || LEGACY_NATIVE_VM_THREAD_NAME.test(thread.threadName)) && thread.stackPtr == null

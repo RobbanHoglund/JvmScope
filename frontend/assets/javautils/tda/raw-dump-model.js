@@ -78,6 +78,7 @@ function occurrencesForThread(thread, sourceLines) {
                 kind = definition.kind === 'monitor-relock' ? relockKind(thread) : definition.kind;
             }
         }
+        if (kind === 'monitor-wait' && thread.waitingToLock?.reentersAfterWait) kind = thread.waitingToLock.kind;
         const modern = parseModernLockLine(text);
         if (modern) { match = { groups: modern }; kind = modern.kind; }
         if (!match?.groups || !kind) continue;

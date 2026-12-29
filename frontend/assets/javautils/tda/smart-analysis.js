@@ -336,6 +336,29 @@ function addObservedContentionFinding(findings, threads) {
     }));
 }
 
+function addUnnamedMonitorFinding(findings, threads) {
+    const key = 'unnamed-monitor-contention';
+    const blockedThreads = threads.filter((thread) => hasThreadDiagnostic(thread, key));
+    if (!blockedThreads.length) return;
+
+    const plural = blockedThreads.length !== 1;
+    findings.push(makeFinding({
+        id: key,
+        diagnosticKey: key,
+        title: 'Blocked on a monitor that is not named',
+        summary: `${blockedThreads.length} thread${plural ? 's are' : ' is'} BLOCKED in this snapshot, but the dump does not name the monitor. The lock owner is unknown, not absent.`,
+        severity: 'medium',
+        // The state is certain, the monitor is not. Contention with a named lock ranks first.
+        confidence: 'medium',
+        threads: blockedThreads,
+        facts: [
+            { label: 'Blocked threads', value: String(blockedThreads.length) },
+            temporalFact(blockedThreads, key),
+        ],
+        recommendation: 'If this is a file dump, also capture the process with jcmd Thread.print. It names the monitor that a platform thread re-enters after Object.wait().',
+    }));
+}
+
 function addMeasuredCpuFinding(findings, threads) {
     const hotThreads = threads.filter((thread) =>
         hasThreadDiagnostic(thread, 'cpu-hot')
@@ -534,6 +557,7 @@ export function analyzeSnapshotProblems({
     addClassInitializationFinding(findings, snapshot);
     addLockBottleneckFinding(findings, snapshot, threads);
     addObservedContentionFinding(findings, threads);
+    addUnnamedMonitorFinding(findings, threads);
     addMeasuredCpuFinding(findings, threads);
     addMeasuredInfrastructureCpuFinding(findings, threads);
     addMeasuredAllocationFinding(findings, threads);

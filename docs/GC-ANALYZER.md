@@ -4,7 +4,7 @@ Open **Garbage collection** from JvmScope's tool navigation, or run **JvmScope:
 Open Java Garbage Collection Log Analyzer** in VS Code. The VS Code sidebar,
 editor title and file context menu also expose GC analysis.
 
-Drop one UTF-8 `.log`/`.txt` file, choose **Open GC log**, or **Load sample**.
+Drop one UTF-8 or UTF-16 `.log`/`.txt` file, choose **Open GC log**, or **Load sample**.
 Select a different real collector example next to Load sample. Parsing runs in a
 cancelable local worker; no log is uploaded. GC analysis does not invoke AI.
 
@@ -67,8 +67,13 @@ JVM correctness rule. High occupancy (at least 90% of recorded capacity), full o
 degenerated collections and explicit collector-pressure signals are explained
 separately. For ZGC, the rule uses the percentage that the log records. An
 evacuation failure caused only by regions pinned by native code (`Pinned`,
-Java 22+) is normal and gets no marker. Explicit `System.gc()` full collections are informational. Ordinary
-`Allocation Failure` triggers do not imply OOM or a memory leak.
+Java 22+) is normal and gets no marker. `GC Overhead Limit exceeded too often`
+(Parallel and G1, JDK 26+) is critical: by default, GC took more than 98% of the
+time and less than 2% of the heap was free, five collections in a row. The JVM
+gives up an allocation. The `OutOfMemoryError` that follows is not written to the
+GC log. Debug lines with the current GC time are not a reached limit. Explicit
+`System.gc()` full collections are informational. Ordinary `Allocation Failure`
+triggers do not imply OOM or a memory leak.
 
 Observed pause share is the union of timed pause intervals divided by the
 first-to-last observed event window. It is **not** GC CPU, whole-JVM uptime,

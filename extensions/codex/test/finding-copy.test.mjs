@@ -39,6 +39,16 @@ test('localized heuristics and allocation evidence do not become confirmed diagn
     assert.match(findingCopy({ id: 'infra-hot' }, 'sv').qualification, /roll är en tolkning/);
 });
 
+test('a blocked thread without a named monitor is translated without inventing an owner', async () => {
+    const text = await readFile(new URL('../../../frontend/test/tda/fixtures/notified-waiters/file-jdk27.txt', import.meta.url), 'utf8');
+    const [snapshot] = analyzeThreads([{ text, path: '/file.txt', name: 'file.txt' }]).snapshots.items;
+    for (const finding of snapshot.analysis.findings.items) assert.equal(findingCopy(finding, 'sv').original, false, finding.id);
+    const translated = findingCopy(snapshot.analysis.findings.items.find(f => f.id === 'unnamed-monitor-contention'), 'sv');
+    assert.match(translated.summary, /^1 trådar är BLOCKED/);
+    assert.match(translated.summary, /Låsägaren är okänd/);
+    assert.match(translated.recommendation, /Thread\.print/);
+});
+
 test('future unknown findings preserve original text and explicitly signal untranslated content', () => {
     const future = { id: 'new-rule', title: 'New rule', summary: 'Observed, not proven.', qualification: 'Limited coverage.', recommendation: 'Inspect.' };
     const translated = findingCopy(future, 'sv');

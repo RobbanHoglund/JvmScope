@@ -212,7 +212,7 @@ export function describeFinding(finding) {
         [/to-space exhausted|Evacuation Failure/i, 'Evacuation failure reported', 'The log reports an evacuation failure. Review the recorded cause, heap occupancy and subsequent collections.'],
         [/Allocation Stall/i, 'Allocation stall', 'An allocating thread stalled. This signal is kept separate from stop-the-world pause time.'],
         [/Relocation Stall/i, 'Relocation stall', 'A thread waited while ZGC relocated memory. Review heap occupancy and nearby allocation stalls. This signal is kept separate from stop-the-world pause time.'],
-        [/GC overhead limit/i, 'GC overhead limit reported', 'The JVM reported a GC overhead limit. Inspect the original message and surrounding collections.'],
+        [/GC overhead limit/i, 'GC overhead limit reported', 'Repeated collections took most of the time and left little free heap, so the JVM gave up an allocation. The application normally receives an OutOfMemoryError. Review heap occupancy and the preceding collections.'],
     ];
     const match = signals.find(([pattern]) => pattern.test(text));
     return match ? { title: match[1], detail: match[2] } : { title: finding.title, detail: 'The JVM emitted a collector pressure signal. Inspect the original message and surrounding collections.' };

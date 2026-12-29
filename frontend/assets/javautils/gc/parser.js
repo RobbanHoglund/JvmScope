@@ -10,6 +10,10 @@ export const MAX_GC_EVENTS = 200_000;
 const COLLECTOR_PREFIX = /^(?:[\w.-]+ *\| )?(?:\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d) (?:(?:stdout|stderr) [FP] )?)?/;
 const EXCLUDED_SEGMENT = 'A JVM segment contained no completed phases. Its startup metadata and signals are excluded from other segments.';
 const OUT_OF_MEMORY = /\bOutOfMemoryError\b|\bOut Of Memory \(/;
+// From JDK 26, Parallel and G1 log this when they give up an allocation. The
+// OutOfMemoryError that follows goes to the application, not to the GC log.
+// Debug lines with the current GC time also start with 'GC Overhead Limit'.
+const OVERHEAD_LIMIT = /\bGC Overhead Limit exceeded too often \(\d+\)/;
 // ZGC names the thread and its waiting time. The same words also occur as a
 // collection cause and in statistics, which are not stalls of their own.
 const THREAD_STALL = /\b(Allocation|Relocation) Stall \(/;
@@ -78,6 +82,7 @@ function isPressureSignal(raw, [, prefix, gcId, body], collector) {
     if (/^(?:Allocation|Relocation) Stall \(/.test(body)) return true;
     // Its start record has no duration yet and would report the same collection twice.
     if (/^Pause Degenerated GC\b/.test(body)) return gcId !== undefined && durationPattern.test(body);
+    if (/^GC Overhead Limit exceeded too often \(\d+\)\.?\s*$/.test(body)) return true;
     if (/^Out Of Memory \(.*\)\s*$/.test(body)) return hasGcTag(prefix) || ['ZGC','Unknown'].includes(collector) || clockOf(prefix).time !== null;
     // From Java 22, a region pinned by native code is kept in place. It is not a failed allocation.
     return /to-space exhausted|evacuation failure(?!: Pinned\))|promotion failed|concurrent mode failure|\bOutOfMemoryError\b/i.test(raw);
@@ -257,7 +262,7 @@ export function parseGcLog(input) {
         }
         if(isPressureSignal(raw,unified,session.collector)) {
             const c=clockOf(unified[1]||legacy?.[1]||'',!unified[1]);
-            signals.push({line,session:session.id,gcId:looksUnified&&unified[2]!==undefined?Number(unified[2]):null,time:c.time,text:lines[i].trim().slice(0,500),critical:OUT_OF_MEMORY.test(raw)||THREAD_STALL.test(raw)});
+            signals.push({line,session:session.id,gcId:looksUnified&&unified[2]!==undefined?Number(unified[2]):null,time:c.time,text:lines[i].trim().slice(0,500),critical:OUT_OF_MEMORY.test(raw)||OVERHEAD_LIMIT.test(raw)||THREAD_STALL.test(raw)});
         }
     }
     flushLegacy();
@@ -302,7 +307,7 @@ function createEventLocator(events) {
         const exact=byEndLine.get(signal.line);
         if(exact) return exact;
         // An allocating thread runs out of memory. The collection around it is not the event.
-        if(OUT_OF_MEMORY.test(signal.text)) return null;
+        if(OUT_OF_MEMORY.test(signal.text)||OVERHEAD_LIMIT.test(signal.text)) return null;
         // The collection named on the line is stronger evidence than line or time proximity.
         if(signal.gcId!==null) {
             const same=byGcId.get(signal.gcId);
@@ -347,7 +352,7 @@ export function analyzeGc(parsed, {session=parsed.sessions[0]?.id, pauseBudgetMs
     const signals=parsed.signals.filter(s=>s.session===session),locate=signals.length?createEventLocator(events):null;
     for(const signal of signals) {
         const e=locate(signal);
-        add(e,signal.critical?'critical':'warning',THREAD_STALL.test(signal.text)?`${signal.text.match(THREAD_STALL)[1]} stall`:OUT_OF_MEMORY.test(signal.text)?'Out of memory reported':'Collector pressure signal',signal.text,'jvm-signal');
+        add(e,signal.critical?'critical':'warning',THREAD_STALL.test(signal.text)?`${signal.text.match(THREAD_STALL)[1]} stall`:OUT_OF_MEMORY.test(signal.text)?'Out of memory reported':OVERHEAD_LIMIT.test(signal.text)?'GC overhead limit reported':'Collector pressure signal',signal.text,'jvm-signal');
         Object.assign(findings.at(-1),{line:signal.line,startMs:e?.startMs??signal.time,endMs:e?.endMs??signal.time});
     }
     const ordered=findings.sort((a,b)=>({critical:0,warning:1,info:2}[a.severity]-{critical:0,warning:1,info:2}[b.severity])||(a.startMs??Infinity)-(b.startMs??Infinity));

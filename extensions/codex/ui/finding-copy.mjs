@@ -30,6 +30,12 @@ const swedish = {
         qualification: 'Visar den observerade väntan, inte dess varaktighet, grundorsak eller påverkan på applikationen.',
         recommendation: 'Granska låsägare och väntande stackar. Flera närliggande snapshots hjälper till att skilja kort väntan från återkommande låskonkurrens.',
     },
+    'unnamed-monitor-contention': {
+        title: 'Blockerad utan namngivet lås',
+        summary: f => `${count(f, 'Blocked threads')} trådar är BLOCKED i denna snapshot, men dumpen anger inte vilket lås det gäller. Låsägaren är okänd, vilket inte betyder att den saknas.`,
+        qualification: 'Trådtillståndet är rapporterat av JVM. Vissa JDK-versioner utelämnar låset för en tråd som väntar på att ta tillbaka det efter Object.wait().',
+        recommendation: 'Om detta är en fildump, ta också en dump med jcmd Thread.print. Den anger vilket lås en plattformstråd väntar på att ta tillbaka efter Object.wait().',
+    },
     'cpu-hot': {
         title: 'Uppmätt hög CPU-användning i applikationstrådar',
         summary: f => `${count(f, 'Measured hot threads')} applikationstrådar överskrider den inställda CPU-gränsen under ett validerat intervall mellan snapshots. Sluttillståndet säger bara vad tråden gjorde vid själva insamlingen.`,

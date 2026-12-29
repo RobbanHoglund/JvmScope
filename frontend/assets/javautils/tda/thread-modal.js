@@ -234,12 +234,14 @@ export function buildThreadDetailsViewModel(thread = {}, { snapshot = null, snap
         },
         hasLocks: locksHeldCount > 0
             || waitingLocks.length > 0
+            || Boolean(thread.blockerMissing)
             || Boolean(thread.lockAssessment && thread.lockAssessment.tier !== 'none')
             || Array.isArray(thread.contentionChains) && thread.contentionChains.length > 0,
         lockEvidence: {
             coverage: describeLockCoverage(thread),
             heldLocks,
             waitingLocks,
+            blockerMissing: Boolean(thread.blockerMissing),
             assessment: thread.lockAssessment || null,
         },
     };

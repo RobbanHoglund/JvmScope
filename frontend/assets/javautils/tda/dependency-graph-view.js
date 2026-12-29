@@ -120,6 +120,7 @@ function endpointId(endpoint) {
 
 export function formatLockCount(node, kind = 'held') {
     if (node.lockDataAvailable === false) return '—';
+    if (kind === 'waiting' && node.rawThread?.blockerMissing) return 'Not named';
     return String((kind === 'held' ? node.heldLockIds : node.waitingLockIds).length);
 }
 

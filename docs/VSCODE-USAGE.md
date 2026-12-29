@@ -31,7 +31,7 @@ See the [feature overview and quick start](../extensions/vscode/README.md) to ge
 
 ## Garbage collection
 
-The GC analyzer accepts one UTF-8 HotSpot Java 8–27 log (up to 64 MiB), from
+The GC analyzer accepts one UTF-8 or UTF-16 HotSpot Java 8–27 log (up to 64 MiB), from
 **Open GC log**, drag-and-drop or **Analyze as Java GC Log** in Explorer. **Load
 sample** opens a real collector capture; choose another example at the bottom.
 The native sidebar lists GC events and returns to their timeline selection.
@@ -70,7 +70,7 @@ Alternatively, build the package using the instructions below. Requires VS Code
   for the limits. Double-click resets the split. The width is remembered; narrow editors
   stack the panes. Capture totals stay above the timeline, with filtered counts near the table.
 
-Imports are UTF-8 text/JSON, limited to **64 MiB total per import** and **50 files**.
+Imports are text/JSON in UTF-8, or in UTF-16 with a byte-order mark, limited to **64 MiB total per import** and **50 files**.
 The limits bound file transfer, not analysis complexity. Choose smaller captures
 if memory use becomes excessive. Inputs are analyzed on demand: later edits to a
 file do not silently change the current analysis. A new **Analyze as…** command
