@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.1 — Missing Lock Names and the GC Overhead Limit
+
+- Report `GC Overhead Limit exceeded too often` as critical. Parallel and G1 log it from JDK 26 when the JVM gives up an allocation.
+- Show a blocked thread as blocked when a file dump does not name its lock. This can happen when a thread takes its monitor back after `Object.wait()`, and it looked like an ordinary wait before. The owner is unknown, not absent, and the finding suggests `jcmd Thread.print`.
+- Do not point to the wrong lock for such a thread in file dumps from Java 28.
+- Count a `BLOCKED` thread that is `waiting on` its monitor in a Java 8 dump as lock contention, and show the owner.
+- Explain both cases in the thread dump and GC guides.
+
 ## 2.4.0 — See Where a GC Problem Happened
 
 - Zoom to a GC finding when you open it. A labelled band marks its place in the chart and in the overview, with the time and how far into the log it is.
