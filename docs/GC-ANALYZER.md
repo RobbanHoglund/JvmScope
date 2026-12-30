@@ -21,6 +21,15 @@ cancelable local worker; no log is uploaded. GC analysis does not invoke AI.
 - **Pauses:** completed stop-the-world phases. Max and nearest-rank p95 use these
   durations only. The graph auto-scales independently of the pause budget.
   Pause bars retain their own color; separate diamonds show review severity.
+- **Why the JVM stopped:** shown when the log has safepoint lines. The JVM stops all
+  application threads for GC and for other work, such as thread dumps and heap
+  dumps. The table groups the stops by reason, with their number, total time,
+  longest stop and longest time to reach a safepoint. Choose a reason to zoom to
+  its longest stop. A GC pause and the stop around it are one stop and count once.
+  The pause metrics still cover GC pauses only.
+- **Time to reach a safepoint:** how long the threads needed to stop, before the
+  JVM could begin its work. A lighter bar around a GC pause shows that the whole
+  stop was longer. The details list each part that the Java version logs.
 - **Concurrent work / cycles and stalls:** separate from stop-the-world pauses.
   A ZGC allocation or relocation stall affects the waiting thread; it is not a
   global pause.
@@ -37,7 +46,7 @@ cancelable local worker; no log is uploaded. GC analysis does not invoke AI.
 - **Opening a finding:** a click in any findings list, numbered marker or event
   row zooms to it and marks its place with a labelled band. A JVM line without a
   timestamp is placed by line order, between the GC events around it; no exact
-  time is invented. A failure after the last GC event is marked at the edge.
+  time is invented. A failure after the last recorded event is marked at the edge.
   Full range shows the same mark in the whole capture. Clicking an ordinary
   chart mark never changes the visible interval.
 - **Around a finding:** the row above the chart gives its time and how far into
@@ -72,12 +81,15 @@ Java 22+) is normal and gets no marker. `GC Overhead Limit exceeded too often`
 time and less than 2% of the heap was free, five collections in a row. The JVM
 gives up an allocation. The `OutOfMemoryError` that follows is not written to the
 GC log. Debug lines with the current GC time are not a reached limit. Explicit
-`System.gc()` full collections are informational. Ordinary `Allocation Failure`
+`System.gc()` full collections are informational. The same budget applies to whole
+JVM stops: a time to reach a safepoint above it, or a stop above it without such a
+GC pause inside, gets a marker. Ordinary `Allocation Failure`
 triggers do not imply OOM or a memory leak.
 
-Observed pause share is the union of timed pause intervals divided by the
+Observed pause share is the union of timed GC pause intervals divided by the
 first-to-last observed event window. It is **not** GC CPU, whole-JVM uptime,
-application throughput, all safepoints, or request latency. A short capture may
+application throughput, all safepoints, or request latency. The share for all JVM
+stops is in **Why the JVM stopped**. A short capture may
 give an unrepresentative p95/share. Missing values remain unknown.
 
 The summary names critical signals and points to other JVM segments that also
@@ -107,6 +119,22 @@ present in recorded metadata. Restart/startup evidence separates JVM segments;
 arbitrary concatenated files without such evidence cannot reliably be separated.
 Rotation gaps and missing log lines cannot be reconstructed.
 
+### Safepoint lines
+
+| Java | Logged for each stop | Reason |
+| --- | --- | --- |
+| 8 (`-XX:+PrintGCApplicationStoppedTime`) | whole stop, time to stop | not logged |
+| 9–10 | whole stop, time to stop | not logged |
+| 11–12 | whole stop, time to stop | on a separate line |
+| 13 and later | whole stop, reaching, at safepoint; some releases also cleanup, leaving and thread counts | on the same line |
+
+HotSpot writes the line right after the stop, so the GC pauses recorded since the
+previous one happened inside it. They are matched by line order. Time only rules out
+a pause that is longer than the stop or more than a second away from it. Tests check
+this against every real Java 9–27 capture in `testdata/gc-logs/`. The Java 8
+format is taken from the OpenJDK 8 source and tested with constructed lines, not
+with a real capture. `safepoint+stats` tables are not read.
+
 ## Multi-day captures
 
 Elapsed time is not limited to one day. Uptime labels include days and wall-clock
@@ -120,7 +148,7 @@ it is not a production benchmark or a real multi-day JVM capture.
 
 `testdata/gc-logs/` contains actual isolated JVM workload captures for every major
 release 8–27, with exact builds, launch arguments, hashes and independent MXBean
-observations. Seven examples remain plain `.log`; other regression fixtures are
+observations. Eight examples remain plain `.log`; other regression fixtures are
 losslessly gzip-compressed. Tests verify hashes of decompressed original bytes.
 
 ```sh

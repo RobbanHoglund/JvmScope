@@ -1,3 +1,5 @@
+import { extentOf, isGcOperation, listStops, operationName, readSafepointLine, summarizeStops } from './safepoint.js';
+
 const number = value => Number(String(value).replace(',', '.'));
 const durationPattern = /([\d.,]+)\s*(ns|us|µs|ms|secs?|s)\s*\]?\s*$/;
 const scale = { ns:1e-6, us:1e-3, 'µs':1e-3, ms:1, s:1000, sec:1000, secs:1000 };
@@ -96,6 +98,7 @@ export function parseGcLog(input) {
     const events=[], signals=[], warnings=[], sessions=[];
     let session, lastTime=null, legacyBlock=null, format='unknown', gcLike=0;
     let collectorFromMode = false;
+    let stopEvents = 0, sincePreviousStop = 0, enteredOperation = null;
     const pending = new Map();
     function newSession() {
         session = {
@@ -106,6 +109,8 @@ export function parseGcLog(input) {
         collectorFromMode = false;
         lastTime = null;
         pending.clear();
+        sincePreviousStop = events.length;
+        enteredOperation = null;
     }
     newSession();
     const note=text=>{if(!warnings.includes(text)) warnings.push(text);};
@@ -169,6 +174,36 @@ export function parseGcLog(input) {
             durationMs,durationDerived:!duration&&durationMs!==null,startMs,endMs:startMs===null?null:startMs+(durationMs??0),clock:clock.clock,
             line:start?.line||line,endLine,heap:heapOf(text),full:/(?:Pause Full|Full GC|Pause Degenerated)/.test(label)||legacy&&kind==='pause'&&/\[(?:Tenured|CMS)(?=[:\s\d])/.test(text),explicit:/System\.gc\(\)|Diagnostic Command|Heap Inspection|Heap Dump/.test(label)});
     }
+    /**
+     * HotSpot writes this line right after a stop, so every GC pause recorded since
+     * the previous one happened inside it. Such a stop gets no second event.
+     */
+    function recordStop(stop, line) {
+        if (stop.entering) { enteredOperation = stop.entering; return; }
+        const {decorations,stamps,...parts}=stop, clock=observeClock(clockOf(decorations||stamps,!decorations));
+        if (decorations) format=format==='legacy'?'mixed':'unified';
+        else if (stamps) format=format==='unified'?'mixed':'legacy';
+        const operation=stop.operation??enteredOperation, timed=numeric(clock.time);
+        const startMs=timed?Math.max(0,clock.time-stop.totalMs):null, endMs=timed?clock.time:null;
+        // A pause cannot be longer than the stop around it, or end far from it. Clocks
+        // on separate lines differ slightly, and the JVM can be delayed between them.
+        const inside=events.slice(sincePreviousStop).filter(e=>e.session===session.id&&e.kind==='pause'&&e.durationMs<=stop.totalMs+.01
+            &&(!timed||e.endMs===null||e.endMs>=startMs-1000&&e.endMs<=endMs+1000));
+        const gc=operation!==null?isGcOperation(operation):inside.length?true:null;
+        const safepoint={...parts,line,operation,gc,startMs,endMs};
+        for (const pause of inside) pause.safepoint=safepoint;
+        enteredOperation=null;
+        // A heap dump can contain a GC pause, but the pause does not represent the dump.
+        if (!inside.length || gc===false) {
+            if (stopEvents>=MAX_GC_EVENTS) note('Safepoint limit reached (200,000). Later JVM stops without a GC pause are not included.');
+            else {
+                stopEvents++;
+                events.push({id:events.length,session:session.id,gcId:null,kind:'safepoint',label:operationName(safepoint),durationMs:stop.totalMs,durationDerived:false,
+                    startMs,endMs,clock:clock.clock,line,endLine:line,heap:null,full:false,explicit:false,safepoint});
+            }
+        }
+        sincePreviousStop=events.length;
+    }
     function extendLegacy(raw, line) {
         if(legacyBlock.text.length>=100000)return;
         legacyBlock.text+='\n'+raw;legacyBlock.endLine=line;legacyBlock.depth+=bracketDepth(raw);
@@ -188,7 +223,10 @@ export function parseGcLog(input) {
         // Shutdown heap summaries contain address ranges with unmatched '[';
         // they are not part of the preceding completed collection.
         if (/^Heap\s*$/.test(raw)) { flushLegacy(); continue; }
-        if(events.length>=MAX_GC_EVENTS) {note('Event limit reached (200,000). Analysis is partial; split the log to inspect the remainder.');break;}
+        if(events.length-stopEvents>=MAX_GC_EVENTS) {note('Event limit reached (200,000). Analysis is partial; split the log to inspect the remainder.');break;}
+        const stop=readSafepointLine(raw);
+        // The JVM writes it after the GC record, so an open record is complete here.
+        if(stop) { flushLegacy(); recordStop(stop,line); continue; }
         // Every part is optional, so this matches any line; "s" covers U+2028 and U+2029 in application output.
         const unified=raw.match(/^((?:\[[^\]]+\]\s*)*)(?:GC\((\d+)\)\s*)?(.*)$/s);
         const looksUnified=isUnifiedGc(unified);
@@ -335,7 +373,7 @@ export function analyzeSegments(parsed, {pauseBudgetMs}={}) {
 export function analyzeGc(parsed, {session=parsed.sessions[0]?.id, pauseBudgetMs=200}={}) {
     if(!Number.isFinite(pauseBudgetMs)||pauseBudgetMs<=0||pauseBudgetMs>60000) throw new Error('Pause budget must be greater than 0 and at most 60,000 ms.');
     const events=parsed.events.filter(e=>e.session===session), pauses=events.filter(e=>e.kind==='pause');
-    const timed=events.filter(e=>numeric(e.startMs)), start=timed.length?timed.reduce((v,e)=>Math.min(v,e.startMs),Infinity):null,end=timed.length?timed.reduce((v,e)=>Math.max(v,e.endMs),-Infinity):null;
+    const timed=events.filter(e=>numeric(e.startMs)), start=timed.length?timed.reduce((v,e)=>Math.min(v,extentOf(e)[0]),Infinity):null,end=timed.length?timed.reduce((v,e)=>Math.max(v,extentOf(e)[1]),-Infinity):null;
     const durations=pauses.map(e=>e.durationMs).sort((a,b)=>a-b);
     // Union pause intervals; phases may overlap or appear twice at differing detail.
     let stopped=0,lastEnd=-Infinity;
@@ -349,13 +387,23 @@ export function analyzeGc(parsed, {session=parsed.sessions[0]?.id, pauseBudgetMs
         // ZGC records the percentage itself. Use it without inventing a capacity in bytes.
         else if(e.heap?.afterPercent>=90) add(e,'warning','High occupancy after collection',`The log reports ${e.heap.afterPercent}% of the heap capacity still used. A young (minor) collection does not establish the live set.`,'heap-occupancy');
     }
-    const signals=parsed.signals.filter(s=>s.session===session),locate=signals.length?createEventLocator(events):null;
+    const stops=listStops(events), over=ms=>`${ms.toFixed(3)} ms exceeds the selected ${pauseBudgetMs} ms budget.`;
+    for(const {safepoint,event,longestPauseMs} of stops) {
+        const {reachingMs,totalMs}=safepoint;
+        if(reachingMs>pauseBudgetMs) add(event,'warning','Slow to reach a safepoint',`Application threads needed ${reachingMs.toFixed(3)} ms to stop before the JVM could begin its work. ${over(reachingMs)} Long loops, large memory copies or a machine short of CPU or memory can cause this. The log does not name the slow thread. -XX:+SafepointTimeout with -XX:SafepointTimeoutDelay=<ms> makes the JVM print it.`,'time-to-safepoint');
+        // A pause inside the stop that is over the budget has its own finding.
+        else if(totalMs>pauseBudgetMs&&(event.kind==='safepoint'||longestPauseMs<=pauseBudgetMs)) add(event,'warning','JVM stop exceeds your budget',`All application threads were stopped for this long: ${over(totalMs)}${longestPauseMs?` The longest GC pause recorded inside it was ${longestPauseMs.toFixed(3)} ms.`:''} This is a user-defined threshold, not a JVM error.`,'safepoint-budget');
+        else continue;
+        Object.assign(findings.at(-1),{line:safepoint.line,startMs:safepoint.startMs??event.startMs,endMs:safepoint.endMs??event.endMs});
+    }
+    // A signal describes a collection, never a stop for other work.
+    const signals=parsed.signals.filter(s=>s.session===session),locate=signals.length?createEventLocator(events.filter(e=>e.kind!=='safepoint')):null;
     for(const signal of signals) {
         const e=locate(signal);
         add(e,signal.critical?'critical':'warning',THREAD_STALL.test(signal.text)?`${signal.text.match(THREAD_STALL)[1]} stall`:OUT_OF_MEMORY.test(signal.text)?'Out of memory reported':OVERHEAD_LIMIT.test(signal.text)?'GC overhead limit reported':'Collector pressure signal',signal.text,'jvm-signal');
         Object.assign(findings.at(-1),{line:signal.line,startMs:e?.startMs??signal.time,endMs:e?.endMs??signal.time});
     }
     const ordered=findings.sort((a,b)=>({critical:0,warning:1,info:2}[a.severity]-{critical:0,warning:1,info:2}[b.severity])||(a.startMs??Infinity)-(b.startMs??Infinity));
-    return {session,events,findings:ordered,pauseBudgetMs,start,end,stats:{pauses:pauses.length,totalPauseMs:durations.reduce((a,b)=>a+b,0),maxPauseMs:durations.at(-1)??null,p95PauseMs:durations.length?durations[Math.ceil(durations.length*.95)-1]:null,
+    return {session,events,findings:ordered,pauseBudgetMs,start,end,stops:summarizeStops(stops,start===null?0:end-start),stats:{pauses:pauses.length,totalPauseMs:durations.reduce((a,b)=>a+b,0),maxPauseMs:durations.at(-1)??null,p95PauseMs:durations.length?durations[Math.ceil(durations.length*.95)-1]:null,
         observedMs:start!==null?end-start:null,pauseShare:start!==null&&end>start?Math.min(100,stopped/(end-start)*100):null,heapSamples:events.filter(e=>e.heap).length}};
 }

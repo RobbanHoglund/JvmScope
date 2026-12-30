@@ -1,15 +1,18 @@
 // Presentation decisions stay independent of DOM rendering and parser rules.
+import { extentOf, stopMs } from './safepoint.js';
+
 export function eventWindow(events, event, start, end) {
     if (!Number.isFinite(event.startMs) || !Number.isFinite(start) || !Number.isFinite(end)) return null;
     const timed = events.filter(e => Number.isFinite(e.startMs)).sort((a, b) => a.startMs - b.startMs);
     const index = timed.findIndex(e => e.id === event.id);
     const nearby = timed.slice(Math.max(0, index - 2), index + 3);
     const gaps = nearby.map(e => Math.abs(e.startMs - event.startMs)).filter(gap => gap > 0);
-    const radius = Math.max(event.durationMs * 8, gaps.length ? Math.min(...gaps) * 4 : 0, .01);
+    const [begin, finish] = extentOf(event), duration = Math.max(event.durationMs, finish - begin);
+    const radius = Math.max(duration * 8, gaps.length ? Math.min(...gaps) * 4 : 0, .01);
     const neighbors = nearby.filter(e => Math.abs(e.startMs - event.startMs) <= radius);
-    const from = Math.min(event.startMs, ...neighbors.map(e => e.startMs));
-    const to = Math.max(event.endMs, ...neighbors.map(e => e.endMs));
-    const padding = Math.max((to - from) * .12, event.durationMs * .5, .01);
+    const from = Math.min(begin, ...neighbors.map(e => e.startMs));
+    const to = Math.max(finish, ...neighbors.map(e => e.endMs));
+    const padding = Math.max((to - from) * .12, duration * .5, .01);
     return [Math.max(start, from - padding), Math.min(end, to + padding)];
 }
 
@@ -29,7 +32,9 @@ export function placeFinding(model, finding) {
     if (model.start === null || finding.id === null) return null;
     if (finding.eventId !== null) {
         const event = placeIndex(model).byId.get(finding.eventId);
-        return event && event.startMs !== null ? { position: 'exact', from: event.startMs, to: event.endMs, time: event.startMs } : null;
+        if (!event || event.startMs === null) return null;
+        const [from, to] = extentOf(event);
+        return { position: 'exact', from, to, time: from };
     }
     const time = finding.startMs;
     if (time !== null) {
@@ -49,7 +54,7 @@ export function placeFinding(model, finding) {
 export function placementText(place, format) {
     if (place.position === 'between') return place.from === place.to ? `about ${format(place.from)}` : `between ${format(place.from)} and ${format(place.to)}`;
     if (place.position === 'exact') return format(place.time);
-    const edge = place.position === 'after' ? 'after the last GC event' : 'before the first GC event';
+    const edge = place.position === 'after' ? 'after the last recorded event' : 'before the first recorded event';
     return place.time === null ? `${edge}, ${format(place.from)}` : `${format(place.time)}, ${edge}`;
 }
 
@@ -166,25 +171,36 @@ export function sampleHeap(events, columnOf) {
     return [...new Set([...columns.values()].flatMap(({ peak, floor }) => [peak, floor]))].sort((a, b) => a.startMs - b.startMs);
 }
 
-/** Keep the longest event per kind and column, and separately the longest one that needs review. */
+/** Keep the longest event or stop per kind and column, and separately the longest one that needs review. */
 export function sampleMarks(events, columnOf, { reviewed, selected }) {
     const columns = new Map();
     for (const event of events) {
         const key = event.id === selected ? 'selected' : `${event.kind}:${columnOf(event.startMs)}:${reviewed.has(event.id)}`;
         const kept = columns.get(key);
-        if (!kept || (event.durationMs ?? 0) > (kept.durationMs ?? 0)) columns.set(key, event);
+        if (!kept || lengthOf(event) > lengthOf(kept)) columns.set(key, event);
     }
     return [...columns.values()];
 }
 
+const lengthOf = event => stopMs(event) ?? event.durationMs ?? 0;
+
+/** Compare every recorded stop with the budget, not only the GC pauses. */
+function budgetHeadline(model) {
+    const budget = `your ${model.pauseBudgetMs} ms budget`, { pauses } = model.stats, stops = model.stops?.count ?? 0;
+    const long = new Set(model.events.filter(e => e.kind === 'pause' && e.durationMs > model.pauseBudgetMs).map(e => e.id));
+    const others = new Set(model.findings.filter(f => ['time-to-safepoint', 'safepoint-budget'].includes(f.rule) && !long.has(f.eventId)).map(f => f.eventId)).size;
+    const exceed = count => count === 1 ? 'exceeds' : 'exceed', plural = count => count === 1 ? '' : 's';
+    if (!pauses && !stops) return 'No completed stop-the-world pauses recorded.';
+    if (!pauses) return `No GC pauses recorded. ${others ? `${others} of ${stops} JVM stop${plural(stops)} ${exceed(others)} ${budget}.` : stops === 1 ? `The recorded JVM stop is within ${budget}.` : `All ${stops} JVM stops are within ${budget}.`}`;
+    if (long.size) return `${long.size} recorded pause${plural(long.size)} ${exceed(long.size)} ${budget}.${others ? ` ${others} more JVM stop${plural(others)} ${exceed(others)} it too.` : ''}`;
+    return `All ${pauses} recorded pauses are within ${budget}${others ? `, but ${others} JVM stop${plural(others)} ${exceed(others)} it` : ''}.`;
+}
+
 export function captureSummary(model, warnings = [], others = []) {
-    const exceeded = model.events.filter(e => e.kind === 'pause' && e.durationMs > model.pauseBudgetMs).length;
     const critical = model.findings.filter(f => f.severity === 'critical').length;
     const pressure = model.findings.some(f => ['heap-occupancy', 'jvm-signal'].includes(f.rule));
     const reviews = model.findings.filter(f => f.severity !== 'info').length;
-    const headline = !model.stats.pauses ? 'No completed stop-the-world pauses recorded.'
-        : exceeded ? `${exceeded} recorded pause${exceeded === 1 ? '' : 's'} exceed${exceeded === 1 ? 's' : ''} your ${model.pauseBudgetMs} ms budget.`
-        : `All ${model.stats.pauses} recorded pauses are within your ${model.pauseBudgetMs} ms budget.`;
+    const headline = budgetHeadline(model);
     const detail = critical ? `${critical} critical JVM signal${critical === 1 ? '' : 's'} recorded. Inspect the evidence below.`
         : pressure ? 'Memory pressure indicators also need review; short pauses alone do not establish healthy memory behavior.'
         : reviews ? 'Other collection markers need review; inspect the recorded causes below.'
@@ -198,6 +214,17 @@ export function panWindow(range, delta) {
     const width = range[1] - range[0];
     const start = Math.max(0, Math.min(1000 - width, range[0] + delta));
     return [start, start + width];
+}
+
+/** One line about every stop in the segment, readable while the details are closed. */
+export function stopsSummary(stops, format) {
+    const parts = [`${stops.count.toLocaleString()} JVM stop${stops.count === 1 ? '' : 's'}`];
+    if (stops.other) parts.push(`${stops.other.toLocaleString()} for other work than GC`);
+    if (stops.unknown) parts.push(`${stops.unknown.toLocaleString()} without a logged reason`);
+    if (!stops.other && !stops.unknown) parts.push('all for GC');
+    parts.push(`${format(stops.totalMs)} stopped in total${stops.share === null ? '' : ` (${stops.share.toFixed(2)}%)`}`);
+    if (stops.longestReachingMs !== null) parts.push(`longest time to reach a safepoint ${format(stops.longestReachingMs)}`);
+    return parts.join(' · ');
 }
 
 // Explain recorded signals without adding new parser rules or diagnoses.

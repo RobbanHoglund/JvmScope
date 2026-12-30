@@ -47,11 +47,11 @@ test('a finding is placed by its recorded time or by line order, never by a gues
     assert.deepEqual([between.at.from, between.at.to, between.at.time], [5000, 9000, null]);
     assert.equal(between.text, 'between 5.000 and 9.000');
     // A JVM often fails after its last collection, outside the range of the chart.
-    assert.equal(place([pause(0, 1), pause(1, 5), oom], 3).text, 'after the last GC event, 5.000');
+    assert.equal(place([pause(0, 1), pause(1, 5), oom], 3).text, 'after the last recorded event, 5.000');
     const late = place([pause(0, 1), pause(1, 5), '[60s][error][gc] ' + oom], 3);
     assert.deepEqual([late.at.position, late.at.from, late.at.time], ['after', 5000, 60000]);
-    assert.equal(late.text, '60.000, after the last GC event');
-    assert.equal(place([oom, pause(0, 1), pause(1, 5)], 1).text, 'before the first GC event, 1.000');
+    assert.equal(late.text, '60.000, after the last recorded event');
+    assert.equal(place([oom, pause(0, 1), pause(1, 5)], 1).text, 'before the first recorded event, 1.000');
     assert.equal(place([pause(0, 1), '[3s][error][gc] ' + oom, pause(1, 5)], 2).text, '3.000');
     // Without any usable time, or in a JVM segment without phases, there is no place to show.
     const untimed = analyze(['[info][gc] GC(0) Pause Young (Normal) 20M->4M(32M) 2ms', oom].join('\n'));

@@ -3,7 +3,7 @@ import {test,expect} from './fixtures.js';
 test('GC analyzer loads real samples through production routes and keeps evidence local',async({page,appUrl},info)=>{
     const requests=[];page.on('request',r=>requests.push({url:r.url(),method:r.method(),body:r.postData()}));
     await page.goto(appUrl+'/jvmscope/gc.html');
-    for(const [id,name] of [['g1','G1'],['legacy','Parallel'],['zgc','ZGC'],['shenandoah','Shenandoah'],['serial','Serial'],['parallel','Parallel'],['cms','CMS']]){
+    for(const [id,name] of [['g1','G1'],['legacy','Parallel'],['zgc','ZGC'],['shenandoah','Shenandoah'],['serial','Serial'],['parallel','Parallel'],['cms','CMS'],['safepoints','G1']]){
         await page.locator('#gcExample').selectOption(id);await page.locator('#gcSample').click();
         await expect(page.locator('#gcMetadata')).toContainText(name);
         if (id === 'shenandoah') {
@@ -64,7 +64,7 @@ test('GC finding zooms to its place in a long capture and marks it', async ({ pa
     await page.locator('#gcZoom').click();expect(await scope()).toBeLessThan(60000);
     await page.locator('#gcAllFindings summary').click();
     await page.locator('#gcFindingRows').getByRole('button', { name: /line 20002/ }).click();
-    await expect(note).toContainText('after the last GC event');await expect(band).toBeInViewport();
+    await expect(note).toContainText('after the last recorded event');await expect(band).toBeInViewport();
     await page.locator('#gcFindingRows').getByRole('button', { name: /Pause exceeds your budget/ }).click();
     await expect(note).toContainText('Pause exceeds your budget · 16:40:00');
     await expect(page.locator('.gc-mark.selected')).toBeInViewport();
@@ -146,4 +146,46 @@ test('GC bundled ZGC sample shows its out-of-memory line; launch flags alone rai
     await openGc(page, appUrl, 'flags.log', ['CommandLine flags: -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC ', '1.123: [GC (Allocation Failure) [PSYoungGen: 8192K->468K(9216K)] 8192K->468K(31680K), 0.0008817 secs] [Times: user=0.00 sys=0.00, real=0.00 secs] '].join('\n'));
     await expect(page.locator('.gc-summary-alert')).toHaveCount(0);
     await expect(page.locator('#gcSummary')).toContainText('No warning or critical markers');
+});
+
+test('GC page shows why the JVM stopped and where a slow stop hides behind a short GC pause', async ({ page, appUrl }) => {
+    await page.goto(appUrl + '/jvmscope/gc.html');
+    await page.locator('#gcExample').selectOption('g1');await page.locator('#gcSample').click();
+    await expect(page.locator('#gcStopsSummary')).toContainText('48 JVM stops · all for GC');
+    await page.locator('#gcExample').selectOption('safepoints');await page.locator('#gcSample').click();
+    const stops = page.locator('#gcStops');
+    await expect(page.locator('#gcSummaryHeadline')).toContainText('All 3 recorded pauses are within your 200 ms budget, but 2 JVM stops exceed it.');
+    await expect(stops).not.toHaveAttribute('open');await expect(page.locator('#gcStopsSummary')).toContainText('6 JVM stops · 4 for other work than GC');
+    await expect(page.locator('#gcStopsHint')).toBeHidden();
+    await stops.locator('summary').click();
+    await expect(page.locator('#gcStopRows tr')).toHaveCount(5);
+    await expect(page.locator('#gcStopRows tr').first()).toContainText('Collected thread information');
+    // The GC pause is 29 ms, but the application was stopped for 707 ms.
+    await stops.getByRole('button', { name: /^G1CollectFull/ }).click();
+    await expect(page.locator('#gcTimeline')).toBeInViewport({ ratio: .9 });
+    await expect(page.locator('#gcEventTitle')).toHaveText('Pause Full (System.gc())');
+    await expect(page.locator('#gcEventFacts')).toContainText('707.50 ms');await expect(page.locator('#gcEventFacts')).toContainText('678.32 ms');
+    await expect(page.locator('#gcEventFindings')).toContainText('Slow to reach a safepoint');
+    await expect(page.locator('#gcRaw')).toHaveText(/^\[2\.834s\].*Pause Full.*\n\[2\.834s\].*Safepoint "G1CollectFull"/);
+    const height = selector => page.locator(selector).evaluate(node => node.getBBox().height);
+    expect(await height('.gc-whole-stop')).toBeGreaterThan(5 * await height('.gc-mark.pause.selected'));
+    await page.locator('#gcReset').click();
+    // Two slow stops: one is a mark of its own, the other lies around its GC pause. The heap dump is drawn once.
+    await expect(page.locator('.gc-whole-stop')).toHaveCount(1);
+    await page.locator('#gcType').selectOption('safepoint');await expect(page.locator('#gcRows tr')).toHaveCount(4);
+    await page.locator('#gcRows').getByRole('button', { name: /HeapDumper/ }).click();
+    await expect(page.locator('#gcEventFacts')).toContainText('Wrote a heap dump.');
+    await openGc(page, appUrl, 'plain.log', '[1.000s][info][gc] GC(0) Pause Young (Normal) 20M->4M(32M) 5ms');
+    await expect(stops).toBeHidden();
+    await page.locator('#gcCoverage').evaluate(panel => { panel.open = true; });await expect(page.locator('#gcStopsHint')).toBeVisible();
+});
+
+test('GC pause stays selectable where the longer stop of its neighbour overlaps it', async ({ page, appUrl }) => {
+    const stop = (time, reach, total) => `[${time}s][info][safepoint] Safepoint "G1CollectForAllocation", Reaching safepoint: ${reach * 1e6} ns, At safepoint: ${(total - reach) * 1e6} ns, Total: ${total * 1e6} ns`;
+    await openGc(page, appUrl, 'overlap.log', ['[1.000s][info][gc] GC(0) Pause Young (Normal) 20M->4M(32M) 30ms', stop('1.000', 0, 30),
+        // Log clocks are rounded, so the start of this stop can fall inside the pause before it.
+        '[1.040s][info][gc] GC(1) Pause Young (Normal) 20M->4M(32M) 5ms', stop('1.040', 60, 65)].join('\n'));
+    await expect(page.locator('.gc-whole-stop')).toHaveCount(1);
+    await page.locator('.gc-mark.pause').first().click();
+    await expect(page.locator('#gcEventFacts')).toContainText('GC(0)');
 });

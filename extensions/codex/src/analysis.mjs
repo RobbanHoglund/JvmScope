@@ -125,11 +125,13 @@ export function analyzeGarbageCollection(captures, { session: requestedSession, 
     const analysis = analyzeGc(parsed, { session, pauseBudgetMs });
     const eventsById = new Map(analysis.events.map(event => [event.id, event]));
     return { ...overview(captures), analyzer: 'gc', status: parsed.warnings.length ? 'partial' : 'success', warnings: parsed.warnings,
-        sessions: parsed.sessions, selectedSession: session, pauseBudgetMs, stats: analysis.stats,
+        sessions: parsed.sessions, selectedSession: session, pauseBudgetMs, stats: analysis.stats, jvmStops: analysis.stops,
         eventCount: analysis.events.length, eventKinds: tally(analysis.events.map(e => e.kind)),
         findings: page(analysis.findings.map(f => ({ ...f,
             event: eventsById.get(f.eventId) || null })), offset, limit),
         limitations: ['Metrics cover only the selected JVM session and recorded interval; inspect parser warnings for coverage gaps.',
             'The pause budget is a user threshold. Concurrent cycles and allocation stalls are not global stop-the-world pause time.',
+            analysis.stops ? 'Pause stats cover GC pauses only. jvmStops covers every JVM stop, including the time threads needed to reach the safepoint; the log does not name a slow thread.'
+                : 'The log has no safepoint lines, so JVM stops for other work than GC are not visible.',
             'Full GC or high heap occupancy does not prove a leak. Recorded capacity is not necessarily Xmx.'] };
 }

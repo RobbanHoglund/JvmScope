@@ -1,7 +1,8 @@
 import { bindCaptureDrop } from '../file-drop.js';
 import './style.css';
 import { createOverview } from './overview.js';
-import { captureSummary, criticalAlert, eventWindow, describeFinding, excludedSignals, findingWindow, nearbyFindings, offsetText, placeFinding, placementText, sampleHeap, sampleMarks, scaleWindow, segmentReviews, spanText } from './presentation.js';
+import { captureSummary, criticalAlert, eventWindow, describeFinding, excludedSignals, findingWindow, nearbyFindings, offsetText, placeFinding, placementText, sampleHeap, sampleMarks, scaleWindow, segmentReviews, spanText, stopsSummary } from './presentation.js';
+import { describeOperation, extentOf, operationName, stopMs } from './safepoint.js';
 import { formatGcTime } from './time.js';
 import { analyzeSegments, MAX_GC_BYTES } from './parser.js';
 import { createGcClient } from './client.js';
@@ -15,7 +16,7 @@ const examples=Object.fromEntries(GC_EXAMPLES.map(sample=>[sample.id,sample]));
 let parsed=null,model=null,source=null,lines=[],selected=null,generation=0,page=0,controller=null;
 let range=[0,1000],currentAnnotations=[],findingPage=0,segments=[],focus=null;
 const findingTitle=f=>describeFinding(f).title;
-const kindNames={pause:'Stop-the-world pause',concurrent:'Concurrent phase',cycle:'Collection cycle',stall:'Thread stall'};
+const kindNames={pause:'Stop-the-world pause',concurrent:'Concurrent phase',cycle:'Collection cycle',stall:'Thread stall',safepoint:'JVM stop (safepoint)'};
 const finite=n=>typeof n==='number'&&Number.isFinite(n);
 const ms=n=>finite(n)?`${n<1?n.toFixed(3):n.toFixed(2)} ms`:'Not recorded';
 const mib=n=>finite(n)?`${(n/1048576).toFixed(1)} MiB`:'Not recorded';
@@ -33,7 +34,7 @@ async function accept(text,name,hostSourceId,id){
     const budget=Number($('gcBudget').value);
     if(!finite(budget)||budget<=0||budget>60000)throw new Error('Correct the pause budget before loading another capture.');
     parsed=result;source={text,name,hostSourceId};lines=text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').split('\n');
-    findingPage=0;$('gcAllFindings').open=false;$('gcSummary').open=false;
+    findingPage=0;$('gcAllFindings').open=false;$('gcSummary').open=false;$('gcStops').open=false;
     page=0;range=[0,1000];$('gcType').value='all';$('gcSearch').value='';
     $('gcSession').replaceChildren(...parsed.sessions.map(s=>{const o=el('option');o.value=s.id;return o;}));
     $('gcFilename').textContent=name;$('gcWorkspace').hidden=false;$('gcStart').hidden=true;
@@ -76,7 +77,7 @@ function recalculate(choose=false){
     metadata.push(`${parsed.format} logging`, `${parsed.lineCount.toLocaleString()} lines`);
     $('gcMetadata').textContent = metadata.join(' · ');
     const stats=model.stats;
-    const metrics=[['Recorded pauses',stats.pauses.toLocaleString(),'completed stop-the-world phases'],['Longest pause',ms(stats.maxPauseMs),`selected budget ${budget} ms`],['P95 pause',ms(stats.p95PauseMs),stats.pauses<20?'Small sample · nearest-rank estimate':'nearest-rank percentile'],['Observed pause share',stats.pauseShare===null?'Unavailable':stats.pauseShare.toFixed(2)+'%','observed event window · overlapping pauses merged'],['Review markers',model.findings.length.toLocaleString(),'JVM signals & transparent heuristics']];
+    const metrics=[['Recorded pauses',stats.pauses.toLocaleString(),'completed stop-the-world phases'],['Longest pause',ms(stats.maxPauseMs),`selected budget ${budget} ms`],['P95 pause',ms(stats.p95PauseMs),stats.pauses<20?'Small sample · nearest-rank estimate':'nearest-rank percentile'],['Observed pause share',stats.pauseShare===null||!stats.pauses?'Unavailable':stats.pauseShare.toFixed(2)+'%','observed event window · overlapping pauses merged'],['Review markers',model.findings.length.toLocaleString(),'JVM signals & transparent heuristics']];
     $('gcMetrics').replaceChildren(...metrics.map(([label,value,note],i)=>{const box=el('div',undefined,'gc-metric'+(i===4&&model.findings.length?' attention':''));box.append(el('span',label),el('strong',value),el('small',note));return box;}));
     const warnings=[...parsed.warnings];
     if(s.collector==='Unknown')warnings.push('The collector was not identified from recorded evidence. No collector-specific defaults are assumed.');
@@ -85,8 +86,8 @@ function recalculate(choose=false){
     const own=model.findings.filter(f=>f.eventId===null),excluded=excludedSignals(parsed),signals=[...own.slice(0,50),...excluded.slice(0,50)];
     for(const f of signals){const button=el('button',`${f.severity} · ${findingTitle(f)} · line ${f.line}`,'gc-button');button.type='button';button.onclick=()=>revealFinding(f);$('gcWarnings').append(button);}
     if(own.length+excluded.length>signals.length)$('gcWarnings').append(el('p',`Showing ${signals.length.toLocaleString()} of ${(own.length+excluded.length).toLocaleString()} standalone JVM signals. View all findings lists every signal in the selected segment.`));
-    $('gcCoverage').open=warnings.length>0||signals.length>0;
-    renderSummary();draw();renderTable();inspect();renderFindings();
+    $('gcCoverage').open=warnings.length>0||signals.length>0;$('gcStopsHint').hidden=model.stops!==null;
+    renderSummary();renderStops();draw();renderTable();inspect();renderFindings();
 }
 function bounds(){const full=Math.max(1,(model.end??0)-(model.start??0));return [(model.start??0)+full*range[0]/1000,(model.start??0)+full*range[1]/1000];}
 function eventFindings(id){return model.findings.filter(f=>f.eventId===id);}
@@ -95,7 +96,7 @@ function select(id,{zoom=false,finding=null}={}){setInspector(true);selected=id;
     focus=null;
     if(zoom&&e.startMs!==null){
         const own=finding??eventFindings(id)[0];
-        mark(placeFinding(model,{id:0,eventId:id}),{finding,eventId:id,severity:own?.severity??'info',title:own?findingTitle(own):title(e),when:time(e.startMs)});
+        mark(placeFinding(model,{id:0,eventId:id}),{finding,eventId:id,severity:own?.severity??'info',title:own?findingTitle(own):title(e),when:time(extentOf(e)[0])});
         zoomTo(eventWindow(model.events,e,model.start,model.end));
     }
     draw();inspect();renderTable();
@@ -165,18 +166,18 @@ function draw(){
     const extra=height-330,heapBase=138+extra*.55,pauseBase=252+extra*.9,otherBase=302+extra;
     const [from,to]=bounds(),span=Math.max(1,to-from),x=n=>left+(n-from)/span*plot;
     const chart=svg('svg',{viewBox:`0 0 ${width} ${height}`,role:'group','data-from':from,'data-to':to,'aria-label':'GC timeline. Select an event to inspect its evidence.'});
-    const visible=model.events.filter(e=>e.startMs!==null&&e.endMs>=from&&e.startMs<=to);
+    const visible=model.events.filter(e=>{if(e.startMs===null)return false;const [begin,finish]=extentOf(e);return finish>=from&&begin<=to;});
     for(const id of ['gcFrom','gcTo','gcReset'])$(id).disabled=model.start===null;
     $('gcZoom').disabled=!focus&&!model.events.some(e=>e.id===selected&&e.startMs!==null);
     renderFocusBar();
     $('gcShowFindings').textContent=`View all ${model.findings.length} findings`;$('gcShowFindings').disabled=!model.findings.length;
     if(model.start===null){overview.update(model,range,'Unavailable');$('gcVisibleScope').textContent='Visible interval unavailable';$('gcAnnotationCount').textContent='No timed annotations';$('gcOverviewStart').textContent=$('gcOverviewEnd').textContent='';$('gcTimeline').replaceChildren(el('p','No usable timestamps were recorded. Inspect the completed phases in the event list.','gc-footnote'));$('gcAnnotations').replaceChildren();$('gcChartNote').textContent='Untimed events cannot be placed on a timeline.';$('gcRangeLabel').textContent='Time range unavailable';return;}
     const heap=visible.filter(e=>e.heap),maxHeap=Math.max(1,heap.reduce((m,e)=>Math.max(m,e.heap.before,e.heap.after,e.heap.capacity??0),0));
-    const maxPause=Math.max(visible.filter(e=>e.kind==='pause').reduce((m,e)=>Math.max(m,e.durationMs),0),.01)*1.12;
+    const maxPause=Math.max(visible.reduce((m,e)=>Math.max(m,stopMs(e)??0),0),.01)*1.12;
     const hy=n=>heapBase-n/maxHeap*(heapBase-heapTop),py=n=>pauseBase-n/maxPause*(pauseBase-(182+extra*.55));
     const ticks=width<500?2:4;
     for(let i=0;i<=ticks;i++){const xx=left+plot*i/ticks;chart.append(svg('line',{x1:xx,x2:xx,y1:30,y2:otherBase,class:'gc-grid'}),svg('text',{x:xx,y:height-8,'text-anchor':i===0?'start':i===ticks?'end':'middle'},time(from+span*i/ticks,{compact:true,span})));}
-    chart.append(svg('text',{x:0,y:19},'HEAP'),svg('text',{x:0,y:heapTop+2},`${(maxHeap/1048576).toFixed(0)} MiB`),svg('text',{x:0,y:heapBase+3},'0'),svg('text',{x:0,y:heapBase+33},'PAUSE'),svg('text',{x:0,y:heapBase+52},`${maxPause.toFixed(maxPause<1?2:0)} ms`),svg('text',{x:0,y:pauseBase+3},'0'),svg('text',{x:0,y:otherBase-9},'OTHER'));
+    chart.append(svg('text',{x:0,y:19},'HEAP'),svg('text',{x:0,y:heapTop+2},`${(maxHeap/1048576).toFixed(0)} MiB`),svg('text',{x:0,y:heapBase+3},'0'),svg('text',{x:0,y:heapBase+33},model.stops?'STOP':'PAUSE'),svg('text',{x:0,y:heapBase+52},`${maxPause.toFixed(maxPause<1?2:0)} ms`),svg('text',{x:0,y:pauseBase+3},'0'),svg('text',{x:0,y:otherBase-9},'OTHER'));
     for(const yy of [heapBase,pauseBase,otherBase])chart.append(svg('line',{x1:left,x2:right,y1:yy,y2:yy,class:'gc-grid'}));
     const clip=svg('clipPath',{id:'gcPlotClip'});clip.append(svg('rect',{x:left,y:25,width:plot,height:otherBase-23}));const defs=svg('defs');defs.append(clip);chart.append(defs);
     const content=svg('g',{'clip-path':'url(#gcPlotClip)'});
@@ -211,9 +212,19 @@ function draw(){
     if(model.pauseBudgetMs<=maxPause)content.append(svg('line',{x1:left,x2:right,y1:py(model.pauseBudgetMs),y2:py(model.pauseBudgetMs),class:'gc-budget-line'}));
     chart.append(svg('text',{x:right,y:model.pauseBudgetMs<=maxPause?py(model.pauseBudgetMs)-5:heapBase+33,'text-anchor':'end'},`${model.pauseBudgetMs} ms budget${model.pauseBudgetMs>maxPause?' · above scale':''}`));
     const byId=new Map();for(const f of model.findings){if(f.eventId!==null&&!byId.has(f.eventId))byId.set(f.eventId,f);}
-    const marks=sampleMarks(visible,column,{reviewed:byId,selected});
+    // A GC pause can lie inside a stop for other work, so it is drawn last and stays selectable.
+    const marks=sampleMarks(visible,column,{reviewed:byId,selected}).sort((a,b)=>(b.kind==='safepoint')-(a.kind==='safepoint'));
     for(const e of marks){
-        const f=byId.get(e.id),pause=e.kind==='pause',xx=Math.max(left,x(e.startMs)),yy=pause?py(e.durationMs):e.kind==='stall'?otherBase-20:otherBase-28;
+        const [begin,finish]=extentOf(e);
+        if(begin!==e.startMs||finish!==e.endMs){
+            // The application was stopped for longer than the GC pause itself. This bar can
+            // reach a neighbouring pause, so all of them lie below every mark.
+            const xx=Math.max(left,x(begin)),yy=py(stopMs(e)),whole=svg('rect',{x:xx,y:yy,width:Math.max(3,Math.min(right,x(finish))-xx),height:Math.max(2,pauseBase-yy),rx:1,class:'gc-whole-stop'});
+            whole.addEventListener('pointerenter',()=>showEventTooltip(whole,e));whole.addEventListener('pointerleave',scheduleTooltipHide);whole.addEventListener('click',()=>select(e.id));content.append(whole);
+        }
+    }
+    for(const e of marks){
+        const f=byId.get(e.id),pause=stopMs(e)!==null,xx=Math.max(left,x(e.startMs)),yy=pause?py(e.durationMs):e.kind==='stall'?otherBase-20:otherBase-28;
         const mark=svg('rect',{x:xx,y:yy,width:Math.max(3,Math.min(right-xx,x(e.endMs)-xx)),height:pause?Math.max(2,pauseBase-yy):e.kind==='stall'?15:8,rx:1,
             class:`gc-mark ${e.kind} ${e.id===selected?'selected':''}`,tabindex:0,role:'button','aria-label':`${time(e.startMs)}: ${title(e)}. ${ms(e.durationMs)}${f?'. '+findingTitle(f):''}`});
         bindTooltip(mark,()=>showEventTooltip(mark,e));
@@ -278,8 +289,8 @@ function positionTooltip(){
     tip.style.top=Math.max(8,rect.top-box.height-10>=8?rect.top-box.height-10:Math.min(innerHeight-box.height-8,rect.bottom+10))+'px';
 }
 function showEventTooltip(anchor,e){
-    const facts=el('dl');
-    for(const [label,value] of [['Start',time(e.startMs)],[e.kind==='pause'?'Pause':'Duration',ms(e.durationMs)],['Heap',e.heap?`${mib(e.heap.before)} → ${mib(e.heap.after)}`:'Not recorded']])facts.append(el('dt',label),el('dd',value));
+    const facts=el('dl'),stop=e.safepoint,reach=['Time to reach',ms(stop?.reachingMs)],heap=['Heap',e.heap?`${mib(e.heap.before)} → ${mib(e.heap.after)}`:'Not recorded'];
+    for(const [label,value] of [['Start',time(e.startMs)],[e.kind==='pause'?'Pause':e.kind==='safepoint'?'Whole stop':'Duration',ms(e.durationMs)],...(e.kind==='safepoint'?[reach]:[heap,...(stop?[['Whole stop',ms(stop.totalMs)],reach]:[])])])facts.append(el('dt',label),el('dd',value));
     const findings=eventFindings(e.id),list=el('div',undefined,'gc-tooltip-findings');
     for(const f of findings)list.append(el('p',`${f.severity==='critical'?'Critical':f.severity==='warning'?'Review':'Info'} · ${findingTitle(f)}`,f.severity));
     showTooltip(anchor,[el('span',`${kindNames[e.kind]}${e.gcId===null?'':` · GC(${e.gcId})`}`,'gc-eyebrow'),el('strong',title(e)),facts,list,el('small','Click or press Enter for event evidence.')]);
@@ -313,15 +324,36 @@ function renderFindings(){
     $('gcFindingCount').textContent=shown.length?`${findingPage*40+1}–${Math.min(findingPage*40+40,model.findings.length)} of ${model.findings.length}`:'0 findings';
     $('gcFindingPrev').disabled=findingPage===0;$('gcFindingNext').disabled=(findingPage+1)*40>=model.findings.length;
 }
-function rawFor(e){return lines.slice(e.line-1,e.endLine).join('\n');}
+/** Evidence is one unbroken range, so it matches the opened source. It ends with the safepoint line. */
+function evidenceEnd(e){return Math.max(e.endLine,e.safepoint?.line??0);}
+function rawFor(e){return lines.slice(e.line-1,evidenceEnd(e)).join('\n');}
+function stopFacts(s){
+    // Java 8–12 log only the whole stop and the time to reach it. The rest is the difference.
+    const rest=s.atMs===null&&s.reachingMs!==null?[['After all threads stopped',ms(Math.max(0,s.totalMs-s.reachingMs))]]:[];
+    return [['Whole stop',ms(s.totalMs)],['Time to reach a safepoint',ms(s.reachingMs)],...(s.cleanupMs===null?[]:[['Cleanup',ms(s.cleanupMs)]]),...(s.atMs===null?rest:[['At safepoint',ms(s.atMs)]]),
+        ...(s.leavingMs===null?[]:[['Leaving safepoint',ms(s.leavingMs)]]),...(s.threads?[['Threads running at the first check',`${s.threads.running.toLocaleString()} of ${s.threads.total.toLocaleString()}`]]:[])];
+}
+/** List why the JVM stopped. GC pauses alone do not show stops for other work. */
+function renderStops(){
+    const stops=model.stops,box=$('gcStops');box.hidden=!stops;if(!stops)return;
+    $('gcStopsSummary').textContent=stopsSummary(stops,ms);
+    $('gcStopRows').replaceChildren(...stops.operations.map(o=>{
+        const row=el('tr'),cell=el('td'),button=el('button',o.operation,'gc-event-link');button.type='button';button.title='Show the longest of these stops';button.append(el('span',o.description));
+        button.onclick=()=>{select(o.eventId,{zoom:true});$('gcTimelineTitle').scrollIntoView({block:'start'});};cell.append(button);
+        row.append(cell,...[o.count.toLocaleString(),ms(o.totalMs),ms(o.longestMs),ms(o.longestReachingMs)].map(value=>el('td',value)));return row;
+    }));
+}
 function inspect(){clearChartFindings();renderNearby();const e=model?.events.find(e=>e.id===selected);if(!e)return;$('gcEventTitle').textContent=title(e);const facts=el('dl');
-    const duration=el('div');duration.append(el('span',e.kind==='pause'?'Stop-the-world pause':'Duration'),el('strong',ms(e.durationMs)));
-    const heap=el('div');heap.append(el('span','Heap change'),el('strong',e.heap?`${e.heap.after>e.heap.before?'+':e.heap.after<e.heap.before?'−':''}${mib(Math.abs(e.heap.after-e.heap.before))}`:'Not recorded'));
+    const duration=el('div');duration.append(el('span',e.kind==='pause'?'Stop-the-world pause':e.kind==='safepoint'?'Whole stop':'Duration'),el('strong',ms(e.durationMs)));
+    const heap=el('div'),stop=e.safepoint;if(e.kind==='safepoint')heap.append(el('span','Time to reach a safepoint'),el('strong',ms(stop.reachingMs)));
+    else heap.append(el('span','Heap change'),el('strong',e.heap?`${e.heap.after>e.heap.before?'+':e.heap.after<e.heap.before?'−':''}${mib(Math.abs(e.heap.after-e.heap.before))}`:'Not recorded'));
     $('gcEventHighlights').replaceChildren(duration,heap);
-    for(const [name,value] of [['Kind',kindNames[e.kind]],['GC ID',e.gcId===null?'Not recorded':'GC('+e.gcId+')'],['Start',time(e.startMs)],['Duration',ms(e.durationMs)+(e.durationDerived?' (from timestamps)':'')],['Heap before',mib(e.heap?.before)],['Heap after',mib(e.heap?.after)],['Reported capacity',mib(e.heap?.capacity)]]){facts.append(el('dt',name),el('dd',value));}
+    const rows=e.kind==='safepoint'?[['Kind',kindNames[e.kind]],['Reason',operationName(stop)],['Meaning',describeOperation(stop)],['Start',time(e.startMs)],...stopFacts(stop)]
+        :[['Kind',kindNames[e.kind]],['GC ID',e.gcId===null?'Not recorded':'GC('+e.gcId+')'],['Start',time(e.startMs)],['Duration',ms(e.durationMs)+(e.durationDerived?' (from timestamps)':'')],['Heap before',mib(e.heap?.before)],['Heap after',mib(e.heap?.after)],['Reported capacity',mib(e.heap?.capacity)],...(stop?[...(stop.operation?[['JVM operation',stop.operation]]:[]),...stopFacts(stop)]:[])];
+    for(const [name,value] of rows){facts.append(el('dt',name),el('dd',value));}
     $('gcEventFacts').replaceChildren(facts);$('gcEventFindings').replaceChildren(...eventFindings(e.id).map(findingNode));
-    $('gcRawLocation').textContent=`lines ${e.line}–${e.endLine}`;$('gcRaw').textContent=rawFor(e);$('gcInspector').dataset.selectedId=e.id;
-    bindSourceButton($('gcSource'),source.hostSourceId?{sourceId:source.hostSourceId,startLine:e.line,endLine:e.endLine}:null);
+    $('gcRawLocation').textContent=`lines ${e.line}–${evidenceEnd(e)}`;$('gcRaw').textContent=rawFor(e);$('gcInspector').dataset.selectedId=e.id;
+    bindSourceButton($('gcSource'),source.hostSourceId?{sourceId:source.hostSourceId,startLine:e.line,endLine:evidenceEnd(e)}:null);
 }
 function inspectSignal(f){setInspector(true);clearChartFindings();selected=null;
     const place=placeFinding(model,f),when=place?placementText(place,time):'Not on this timeline';
@@ -333,7 +365,7 @@ function inspectSignal(f){setInspector(true);clearChartFindings();selected=null;
 function renderTable(){if(!model)return;const type=$('gcType').value,query=$('gcSearch').value.toLowerCase();const foundIds=new Set(model.findings.map(f=>f.eventId));
     const filtered=model.events.filter(e=>(type==='all'||type==='findings'?type!=='findings'||foundIds.has(e.id):e.kind===type)&&(`${e.label} GC(${e.gcId})`.toLowerCase().includes(query)));
     page=Math.max(0,Math.min(page,Math.ceil(filtered.length/40)-1));const shown=filtered.slice(page*40,page*40+40);
-    $('gcRows').replaceChildren(...shown.map(e=>{const tr=el('tr');tr.dataset.selected=String(e.id===selected);const button=el('button',title(e),'gc-event-link');button.type='button';button.append(el('span',`${kindNames[e.kind]} · ${e.gcId===null?'line '+e.line:'GC('+e.gcId+')'}`));button.addEventListener('click',()=>{$('gcTimelineTitle').scrollIntoView({block:'nearest'});select(e.id,{zoom:true});});const cell=el('td');cell.append(button);tr.append(el('td',time(e.startMs)),cell,el('td',ms(e.durationMs)),el('td',e.heap?`${mib(e.heap.before)} → ${mib(e.heap.after)}`:'Not recorded'));
+    $('gcRows').replaceChildren(...shown.map(e=>{const tr=el('tr');tr.dataset.selected=String(e.id===selected);const button=el('button',title(e),'gc-event-link');button.type='button';button.append(el('span',`${kindNames[e.kind]} · ${e.gcId===null?'line '+e.line:'GC('+e.gcId+')'}`));button.addEventListener('click',()=>{$('gcTimelineTitle').scrollIntoView({block:'nearest'});select(e.id,{zoom:true});});const cell=el('td');cell.append(button);tr.append(el('td',time(e.startMs)),cell,el('td',ms(e.durationMs)),el('td',e.heap?`${mib(e.heap.before)} → ${mib(e.heap.after)}`:e.kind==='safepoint'?'—':'Not recorded'));
         const fs=eventFindings(e.id),review=el('td');if(fs.length){const badge=el('span',undefined,'gc-badge '+fs[0].severity),icon=svg('svg',{viewBox:'0 0 16 16','aria-hidden':'true'});icon.append(svg('path',{d:fs[0].severity==='critical'?'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1m0 3v5m0 2v1':fs[0].severity==='info'?'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1m0 6v5m0-8v1':'M8 1 15 14H1Z M8 5v4m0 2v1'}));badge.append(icon,el('span',`${fs.length} ${fs[0].severity==='info'?'info':'review'}`));review.append(badge);}else review.textContent='—';tr.append(review);return tr;}));
     if(!shown.length){const tr=el('tr'),td=el('td','No events match these filters.');td.colSpan=5;tr.append(td);$('gcRows').append(tr);}
     $('gcCount').textContent=filtered.length?`${page*40+1}–${Math.min(page*40+40,filtered.length)} of ${filtered.length.toLocaleString()} events`:'0 events';$('gcPrev').disabled=page===0;$('gcNext').disabled=(page+1)*40>=filtered.length;
@@ -342,7 +374,7 @@ const navigation=createHostNavigation(selection=>{
     const e=parsed.events.find(e=>e.id===selection);if(!e)return;
     if(model.session!==e.session){$('gcSession').value=e.session;range=[0,1000];recalculate(true);}select(e.id,{zoom:true});
 });
-function publishNavigation(){const items=parsed.events;navigation.publish({count:items.length,summary:`${items.length} GC events · ${parsed.sessions.length} JVM segment(s)`,children:(key,offset=0)=>{
+function publishNavigation(){const items=parsed.events,stops=items.filter(e=>e.kind==='safepoint').length;navigation.publish({count:items.length,summary:`${items.length-stops} GC events · ${stops?`${stops} other JVM stops · `:''}${parsed.sessions.length} JVM segment(s)`,children:(key,offset=0)=>{
     if(key)return {total:0,items:[]};return {total:items.length,items:items.slice(offset,offset+100).map(e=>({key:`event:0:${e.id}`,kind:'event',label:title(e).replace(/[\x00-\x1f\x7f]/g,' ').slice(0,240),description:ms(e.durationMs),children:false}))};},resolve:key=>{const m=key.match(/^event:0:(\d+)$/);if(!m)throw new Error('Unknown GC event');return Number(m[1]);}});}
 $('gcOpen').onclick=()=>$('gcFile').click();$('gcFile').onchange=()=>loadFiles([...$('gcFile').files]);$('gcSample').onclick=loadExample;$('gcClear').onclick=reset;
 $('gcBudget').onchange=()=>recalculate();$('gcSession').onchange=()=>{range=[0,1000];page=0;recalculate(true);};

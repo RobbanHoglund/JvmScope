@@ -1,4 +1,5 @@
 import { panWindow } from './presentation.js';
+import { extentOf, stopMs } from './safepoint.js';
 
 // Stable controls remain in the DOM while the main timeline redraws.
 export function createOverview({ element, plot, marker, selection, from, to, getRange, onChange }) {
@@ -53,9 +54,10 @@ export function createOverview({ element, plot, marker, selection, from, to, get
             cachedModel = model;drag = null;cancelAnimationFrame(frame);
             const bins = new Float64Array(400), span = Math.max(1, model.end - model.start);
             for (const event of model.events) {
-                if (event.kind !== 'pause' || event.startMs === null) continue;
-                const bin = Math.max(0, Math.min(399, Math.floor((event.startMs - model.start) / span * 400)));
-                bins[bin] = Math.max(bins[bin], event.durationMs);
+                const stopped = stopMs(event);
+                if (stopped === null || event.startMs === null) continue;
+                const bin = Math.max(0, Math.min(399, Math.floor((extentOf(event)[0] - model.start) / span * 400)));
+                bins[bin] = Math.max(bins[bin], stopped);
             }
             const max = Math.max(.01, ...bins), path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
             path.setAttribute('d', Array.from(bins, (value, i) => value ? `M${i*2.5+1},46v-${Math.max(2, value/max*38)}` : '').join(' '));
