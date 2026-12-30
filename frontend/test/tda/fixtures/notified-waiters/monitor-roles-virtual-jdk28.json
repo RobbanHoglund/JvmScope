@@ -1,0 +1,300 @@
+{
+  "threadDump": {
+    "formatVersion": 2,
+    "processId": 31256,
+    "time": "2026-12-30T05:04:22.657891400Z",
+    "runtimeVersion": "28-ea+29-2360",
+    "threadContainers": [
+      {
+        "container": "<root>",
+        "parent": null,
+        "owner": null,
+        "threads": [
+          {
+            "tid": 3,
+            "time": "2026-12-30T05:04:22.666893200Z",
+            "name": "main",
+            "threadObj": "java.lang.Thread@2503dbd3",
+            "state": "RUNNABLE",
+            "cpuTime": 78125000,
+            "stack": [
+              "java.base\/jdk.internal.vm.ThreadSnapshot.create(Native Method)",
+              "java.base\/jdk.internal.vm.ThreadSnapshot.of(ThreadSnapshot.java:64)",
+              "java.base\/jdk.internal.vm.ThreadDumper.dumpThread(ThreadDumper.java:351)",
+              "java.base\/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:326)",
+              "java.base\/jdk.internal.vm.ThreadDumper.dumpThreadsToJson(ThreadDumper.java:297)",
+              "java.base\/jdk.internal.vm.ThreadDumper.dumpThreadsToJson(ThreadDumper.java:248)",
+              "jdk.management\/com.sun.management.internal.HotSpotDiagnostic.dumpThreads(HotSpotDiagnostic.java:163)",
+              "jdk.management\/com.sun.management.internal.HotSpotDiagnostic.dumpThreads(HotSpotDiagnostic.java:156)",
+              "MonitorRolesSample.wakeAndDump(MonitorRolesSample.java:68)",
+              "MonitorRolesSample.wakeAndDump(MonitorRolesSample.java:73)",
+              "MonitorRolesSample.wakeAndDump(MonitorRolesSample.java:73)",
+              "MonitorRolesSample.wakeAndDump(MonitorRolesSample.java:73)",
+              "MonitorRolesSample.wakeAndDump(MonitorRolesSample.java:73)",
+              "MonitorRolesSample.wakeAndDump(MonitorRolesSample.java:73)",
+              "MonitorRolesSample.main(MonitorRolesSample.java:84)"
+            ],
+            "monitorsOwned": [
+              {
+                "depth": 9,
+                "locks": [
+                  "MonitorRolesSample$Released@437845d5"
+                ]
+              },
+              {
+                "depth": 10,
+                "locks": [
+                  "MonitorRolesSample$Released@7eb101dc"
+                ]
+              },
+              {
+                "depth": 11,
+                "locks": [
+                  "MonitorRolesSample$Released@3700f697"
+                ]
+              },
+              {
+                "depth": 12,
+                "locks": [
+                  "MonitorRolesSample$Released@4dbfb212"
+                ]
+              },
+              {
+                "depth": 13,
+                "locks": [
+                  "MonitorRolesSample$Released@3d08ca23"
+                ]
+              }
+            ]
+          },
+          {
+            "tid": 32,
+            "time": "2026-12-30T05:04:22.674405400Z",
+            "virtual": true,
+            "name": "waiting-middle",
+            "threadObj": "java.lang.VirtualThread@1d81eb93",
+            "state": "WAITING",
+            "waitingOn": "MonitorRolesSample$Released@256f4411",
+            "stack": [
+              "java.base\/java.lang.Object.wait0(Native Method)",
+              "java.base\/java.lang.Object.wait(Object.java:460)",
+              "java.base\/java.lang.Object.wait(Object.java:420)",
+              "MonitorRolesSample.await(MonitorRolesSample.java:23)",
+              "MonitorRolesSample.middle(MonitorRolesSample.java:46)",
+              "MonitorRolesSample.lambda$start$4(MonitorRolesSample.java:56)",
+              "java.base\/java.lang.VirtualThread.run(VirtualThread.java:487)"
+            ],
+            "monitorsOwned": [
+              {
+                "depth": 4,
+                "locks": [
+                  "MonitorRolesSample$Held@7291c18f",
+                  "MonitorRolesSample$Held@34a245ab"
+                ]
+              }
+            ]
+          },
+          {
+            "tid": 33,
+            "time": "2026-12-30T05:04:22.675406200Z",
+            "virtual": true,
+            "name": "woken-single",
+            "threadObj": "java.lang.VirtualThread@7cc355be",
+            "state": "BLOCKED",
+            "stack": [
+              "java.base\/java.lang.Object.wait0(Native Method)",
+              "java.base\/java.lang.Object.wait(Object.java:460)",
+              "java.base\/java.lang.Object.wait(Object.java:420)",
+              "MonitorRolesSample.await(MonitorRolesSample.java:23)",
+              "MonitorRolesSample.single(MonitorRolesSample.java:30)",
+              "MonitorRolesSample.lambda$start$0(MonitorRolesSample.java:52)",
+              "java.base\/java.lang.VirtualThread.run(VirtualThread.java:487)"
+            ]
+          },
+          {
+            "tid": 34,
+            "time": "2026-12-30T05:04:22.675406200Z",
+            "virtual": true,
+            "name": "woken-inner",
+            "threadObj": "java.lang.VirtualThread@6e8cf4c6",
+            "state": "BLOCKED",
+            "stack": [
+              "java.base\/java.lang.Object.wait0(Native Method)",
+              "java.base\/java.lang.Object.wait(Object.java:460)",
+              "java.base\/java.lang.Object.wait(Object.java:420)",
+              "MonitorRolesSample.await(MonitorRolesSample.java:23)",
+              "MonitorRolesSample.inner(MonitorRolesSample.java:34)",
+              "MonitorRolesSample.lambda$start$1(MonitorRolesSample.java:53)",
+              "java.base\/java.lang.VirtualThread.run(VirtualThread.java:487)"
+            ],
+            "monitorsOwned": [
+              {
+                "depth": 4,
+                "locks": [
+                  "MonitorRolesSample$Held@12edcd21"
+                ]
+              }
+            ]
+          },
+          {
+            "tid": 35,
+            "time": "2026-12-30T05:04:22.676405800Z",
+            "virtual": true,
+            "name": "woken-outer",
+            "threadObj": "java.lang.VirtualThread@34c45dca",
+            "state": "BLOCKED",
+            "stack": [
+              "java.base\/java.lang.Object.wait0(Native Method)",
+              "java.base\/java.lang.Object.wait(Object.java:460)",
+              "java.base\/java.lang.Object.wait(Object.java:420)",
+              "MonitorRolesSample.await(MonitorRolesSample.java:23)",
+              "MonitorRolesSample.outer(MonitorRolesSample.java:38)",
+              "MonitorRolesSample.lambda$start$2(MonitorRolesSample.java:54)",
+              "java.base\/java.lang.VirtualThread.run(VirtualThread.java:487)"
+            ],
+            "monitorsOwned": [
+              {
+                "depth": 4,
+                "locks": [
+                  "MonitorRolesSample$Held@52cc8049"
+                ]
+              }
+            ]
+          },
+          {
+            "tid": 36,
+            "time": "2026-12-30T05:04:22.676405800Z",
+            "virtual": true,
+            "name": "woken-recursive",
+            "threadObj": "java.lang.VirtualThread@5b6f7412",
+            "state": "BLOCKED",
+            "stack": [
+              "java.base\/java.lang.Object.wait0(Native Method)",
+              "java.base\/java.lang.Object.wait(Object.java:460)",
+              "java.base\/java.lang.Object.wait(Object.java:420)",
+              "MonitorRolesSample.await(MonitorRolesSample.java:23)",
+              "MonitorRolesSample.recursive(MonitorRolesSample.java:42)",
+              "MonitorRolesSample.lambda$start$3(MonitorRolesSample.java:55)",
+              "java.base\/java.lang.VirtualThread.run(VirtualThread.java:487)"
+            ]
+          },
+          {
+            "tid": 40,
+            "time": "2026-12-30T05:04:22.676405800Z",
+            "virtual": true,
+            "name": "woken-middle",
+            "threadObj": "java.lang.VirtualThread@27973e9b",
+            "state": "BLOCKED",
+            "stack": [
+              "java.base\/java.lang.Object.wait0(Native Method)",
+              "java.base\/java.lang.Object.wait(Object.java:460)",
+              "java.base\/java.lang.Object.wait(Object.java:420)",
+              "MonitorRolesSample.await(MonitorRolesSample.java:23)",
+              "MonitorRolesSample.middle(MonitorRolesSample.java:46)",
+              "MonitorRolesSample.lambda$start$4(MonitorRolesSample.java:56)",
+              "java.base\/java.lang.VirtualThread.run(VirtualThread.java:487)"
+            ],
+            "monitorsOwned": [
+              {
+                "depth": 4,
+                "locks": [
+                  "MonitorRolesSample$Held@312b1dae",
+                  "MonitorRolesSample$Held@7530d0a"
+                ]
+              }
+            ]
+          },
+          {
+            "tid": 26,
+            "time": "2026-12-30T05:04:22.676405800Z",
+            "virtual": true,
+            "name": "waiting-single",
+            "threadObj": "java.lang.VirtualThread@27bc2616",
+            "state": "WAITING",
+            "waitingOn": "MonitorRolesSample$Released@423532",
+            "stack": [
+              "java.base\/java.lang.Object.wait0(Native Method)",
+              "java.base\/java.lang.Object.wait(Object.java:460)",
+              "java.base\/java.lang.Object.wait(Object.java:420)",
+              "MonitorRolesSample.await(MonitorRolesSample.java:23)",
+              "MonitorRolesSample.single(MonitorRolesSample.java:30)",
+              "MonitorRolesSample.lambda$start$0(MonitorRolesSample.java:52)",
+              "java.base\/java.lang.VirtualThread.run(VirtualThread.java:487)"
+            ]
+          },
+          {
+            "tid": 28,
+            "time": "2026-12-30T05:04:22.676405800Z",
+            "virtual": true,
+            "name": "waiting-inner",
+            "threadObj": "java.lang.VirtualThread@3941a79c",
+            "state": "WAITING",
+            "waitingOn": "MonitorRolesSample$Released@1d50b5fa",
+            "stack": [
+              "java.base\/java.lang.Object.wait0(Native Method)",
+              "java.base\/java.lang.Object.wait(Object.java:460)",
+              "java.base\/java.lang.Object.wait(Object.java:420)",
+              "MonitorRolesSample.await(MonitorRolesSample.java:23)",
+              "MonitorRolesSample.inner(MonitorRolesSample.java:34)",
+              "MonitorRolesSample.lambda$start$1(MonitorRolesSample.java:53)",
+              "java.base\/java.lang.VirtualThread.run(VirtualThread.java:487)"
+            ],
+            "monitorsOwned": [
+              {
+                "depth": 4,
+                "locks": [
+                  "MonitorRolesSample$Held@506e1b77"
+                ]
+              }
+            ]
+          },
+          {
+            "tid": 30,
+            "time": "2026-12-30T05:04:22.676405800Z",
+            "virtual": true,
+            "name": "waiting-outer",
+            "threadObj": "java.lang.VirtualThread@4fca772d",
+            "state": "WAITING",
+            "waitingOn": "MonitorRolesSample$Released@744fd9ac",
+            "stack": [
+              "java.base\/java.lang.Object.wait0(Native Method)",
+              "java.base\/java.lang.Object.wait(Object.java:460)",
+              "java.base\/java.lang.Object.wait(Object.java:420)",
+              "MonitorRolesSample.await(MonitorRolesSample.java:23)",
+              "MonitorRolesSample.outer(MonitorRolesSample.java:38)",
+              "MonitorRolesSample.lambda$start$2(MonitorRolesSample.java:54)",
+              "java.base\/java.lang.VirtualThread.run(VirtualThread.java:487)"
+            ],
+            "monitorsOwned": [
+              {
+                "depth": 4,
+                "locks": [
+                  "MonitorRolesSample$Held@9807454"
+                ]
+              }
+            ]
+          },
+          {
+            "tid": 31,
+            "time": "2026-12-30T05:04:22.677405800Z",
+            "virtual": true,
+            "name": "waiting-recursive",
+            "threadObj": "java.lang.VirtualThread@3d494fbf",
+            "state": "WAITING",
+            "waitingOn": "MonitorRolesSample$Released@65b589b2",
+            "stack": [
+              "java.base\/java.lang.Object.wait0(Native Method)",
+              "java.base\/java.lang.Object.wait(Object.java:460)",
+              "java.base\/java.lang.Object.wait(Object.java:420)",
+              "MonitorRolesSample.await(MonitorRolesSample.java:23)",
+              "MonitorRolesSample.recursive(MonitorRolesSample.java:42)",
+              "MonitorRolesSample.lambda$start$3(MonitorRolesSample.java:55)",
+              "java.base\/java.lang.VirtualThread.run(VirtualThread.java:487)"
+            ]
+          }
+        ],
+        "threadCount": 11
+      }
+    ]
+  }
+}

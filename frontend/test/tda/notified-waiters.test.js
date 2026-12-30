@@ -171,6 +171,34 @@ for (const file of ['wake-reasons-platform-jdk25.txt', 'wake-reasons-virtual-jdk
     });
 }
 
+// MonitorRolesSample.java.source: the lock classes are the expected roles. A thread holds
+// every Held, and Object.wait() gave up its Released, whatever the dump says or leaves out.
+for (const file of ['monitor-roles-platform-jdk28.txt', 'monitor-roles-virtual-jdk28.json']) {
+    test(`JDK 28 lists only held monitors, so none of them is the missing one: ${file}`, () => {
+        const [dump] = analyze(capture(file));
+        const roles = locks => locks.map(lock => lock.lockId.match(/\$(Held|Released)@/)[1]);
+        const owner = named(dump, 'main');
+        assert.deepEqual(roles(owner.heldLocks), Array(5).fill('Released'));
+        for (const [shape, holds] of Object.entries({ single: 0, inner: 1, outer: 1, recursive: 0, middle: 2 })) {
+            const waiting = named(dump, `waiting-${shape}`), woken = named(dump, `woken-${shape}`);
+            assert.equal(waiting.javaState, 'WAITING');
+            assert.equal(waiting.blockerMissing, false, shape);
+            assert.deepEqual(roles(waiting.waitingLocks), ['Released'], shape);
+            assert.equal(woken.javaState, 'BLOCKED');
+            assert.equal(woken.blockerMissing, true, shape);
+            assert.deepEqual(woken.waitingLocks, [], shape);
+            assert.deepEqual(woken.waitingOnThreadNames, [], shape);
+            for (const thread of [waiting, woken]) {
+                assert.deepEqual(roles(thread.heldLocks), Array(holds).fill('Held'), thread.threadName);
+                assert.deepEqual(thread.unresolvedReleasedMonitors, [], thread.threadName);
+            }
+        }
+        // The dump does not say that main blocks the five threads, so neither does the analysis.
+        assert.equal(owner.blockedWaiterCount, 0);
+        assert.equal(problem(dump).threads.length, 5);
+    });
+}
+
 // JDK 8 has no 're-lock' wording. vframe.cpp prints 'waiting on' for the monitor in both states.
 test('JDK 8 names the monitor of a notified thread as the one it waits on', () => {
     const text = state => [

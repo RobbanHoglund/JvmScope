@@ -7,26 +7,30 @@ import { analyzeGc, parseGcLog } from '../../assets/javautils/gc/parser.js';
 import { captureSummary, criticalAlert, describeFinding, placeFinding } from '../../assets/javautils/gc/presentation.js';
 
 // Output of fixtures/overhead-limit/OverheadSample.java.source on Amazon Corretto
-// 27+35 with -Xms48m -Xmx48m -XX:+UseG1GC -Xlog:gc=info:file=...:uptime,level,tags.
-const captured = readFileSync(new URL('./fixtures/overhead-limit/g1-jdk27.txt', import.meta.url), 'utf8');
+// 27+35 with -Xms48m -Xmx48m -XX:+UseG1GC -Xlog:gc=info:file=...:uptime,level,tags, and on
+// OpenJDK 28-ea+29 with -XX:+UseParallelGC -XX:ParallelGCThreads=2 and gc+cpu=info as well.
+const capture = name => readFileSync(new URL(`./fixtures/overhead-limit/${name}`, import.meta.url), 'utf8');
 const critical = model => model.findings.filter(finding => finding.severity === 'critical');
 const pauses = '[1.000s][info ][gc] GC(0) Pause Full (Ergonomics) 20M->19M(100M) 2.000ms\n[2.000s][info ][gc] GC(1) Pause Full (Ergonomics) 20M->19M(100M) 2.000ms\n';
 
-test('a real G1 capture reports the overhead limit as critical at its own line and time', () => {
-    assert.doesNotMatch(captured, /OutOfMemoryError/);
-    const model = analyzeGc(parseGcLog(captured));
-    const [finding, ...others] = critical(model);
-    assert.deepEqual(others, []);
-    assert.equal(finding.title, 'GC overhead limit reported');
-    assert.equal(finding.line, 66);
-    assert.equal(finding.startMs, 1097);
-    // An allocating thread fails here. The collection that just ended is not the event.
-    assert.equal(finding.eventId, null);
-    assert.equal(placeFinding(model, finding).position, 'exact');
-    assert.match(describeFinding(finding).detail, /gave up an allocation.*OutOfMemoryError/);
-    assert.equal(criticalAlert(model), 'GC overhead limit reported');
-    assert.equal(captureSummary(model).severity, 'critical');
-});
+for (const [file, line, startMs] of [['g1-jdk27.txt', 66, 1097], ['parallel-jdk28.txt', 108, 2388]]) {
+    test(`a real capture reports the overhead limit as critical at its own line and time: ${file}`, () => {
+        const captured = capture(file);
+        assert.doesNotMatch(captured, /OutOfMemoryError/);
+        const model = analyzeGc(parseGcLog(captured));
+        const [finding, ...others] = critical(model);
+        assert.deepEqual(others, []);
+        assert.equal(finding.title, 'GC overhead limit reported');
+        assert.equal(finding.line, line);
+        assert.equal(finding.startMs, startMs);
+        // An allocating thread fails here. The collection that just ended is not the event.
+        assert.equal(finding.eventId, null);
+        assert.equal(placeFinding(model, finding).position, 'exact');
+        assert.match(describeFinding(finding).detail, /gave up an allocation.*OutOfMemoryError/);
+        assert.equal(criticalAlert(model), 'GC overhead limit reported');
+        assert.equal(captureSummary(model).severity, 'critical');
+    });
+}
 
 for (const [name, line] of [
     ['all decorations', '[2.003s][info ][gc] GC Overhead Limit exceeded too often (5).'],

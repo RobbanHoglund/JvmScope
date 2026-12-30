@@ -1,0 +1,136 @@
+30160
+2026-12-30T05:04:22.650886700Z
+28-ea+29-2360
+
+#3 "main" <java.lang.Thread@6bc7c054> RUNNABLE cpuTime=93750000 2026-12-30T05:04:22.660891700Z
+    at java.base/jdk.internal.vm.ThreadSnapshot.create(Native Method)
+    at java.base/jdk.internal.vm.ThreadSnapshot.of(ThreadSnapshot.java:64)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThread(ThreadDumper.java:181)
+    at java.base/jdk.internal.vm.ThreadDumper.lambda$dumpThreads$0(ThreadDumper.java:176)
+    at java.base/java.util.stream.ReferencePipeline$2$1.accept(ReferencePipeline.java:197)
+    at java.base/java.util.Spliterators$ArraySpliterator.forEachRemaining(Spliterators.java:1024)
+    at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570)
+    at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560)
+    at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.forEachRemaining(StreamSpliterators.java:315)
+    at java.base/java.util.stream.Streams$ConcatSpliterator.forEachRemaining(Streams.java:734)
+    at java.base/java.util.stream.ReferencePipeline$Head.forEach(ReferencePipeline.java:803)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:176)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:172)
+    at java.base/jdk.internal.vm.ThreadDumper.dumpThreads(ThreadDumper.java:155)
+    at jdk.management/com.sun.management.internal.HotSpotDiagnostic.dumpThreads(HotSpotDiagnostic.java:162)
+    at jdk.management/com.sun.management.internal.HotSpotDiagnostic.dumpThreads(HotSpotDiagnostic.java:156)
+    at MonitorRolesSample.wakeAndDump(MonitorRolesSample.java:68)
+    at MonitorRolesSample.wakeAndDump(MonitorRolesSample.java:73)
+    - locked <MonitorRolesSample$Released@4a9c452e>
+    at MonitorRolesSample.wakeAndDump(MonitorRolesSample.java:73)
+    - locked <MonitorRolesSample$Released@3d14a92c>
+    at MonitorRolesSample.wakeAndDump(MonitorRolesSample.java:73)
+    - locked <MonitorRolesSample$Released@4441474a>
+    at MonitorRolesSample.wakeAndDump(MonitorRolesSample.java:73)
+    - locked <MonitorRolesSample$Released@11b2f58b>
+    at MonitorRolesSample.wakeAndDump(MonitorRolesSample.java:73)
+    - locked <MonitorRolesSample$Released@6b38a678>
+    at MonitorRolesSample.main(MonitorRolesSample.java:84)
+
+#25 "waiting-single" <java.lang.Thread@41629346> WAITING cpuTime=0 2026-12-30T05:04:22.664892300Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    - waiting on <MonitorRolesSample$Released@13203f67>
+    at java.base/java.lang.Object.wait(Object.java:467)
+    at java.base/java.lang.Object.wait(Object.java:420)
+    at MonitorRolesSample.await(MonitorRolesSample.java:23)
+    at MonitorRolesSample.single(MonitorRolesSample.java:30)
+    at MonitorRolesSample.lambda$start$0(MonitorRolesSample.java:52)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
+
+#26 "waiting-inner" <java.lang.Thread@404b9385> WAITING cpuTime=0 2026-12-30T05:04:22.664892300Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    - waiting on <MonitorRolesSample$Released@a40885b>
+    at java.base/java.lang.Object.wait(Object.java:467)
+    at java.base/java.lang.Object.wait(Object.java:420)
+    at MonitorRolesSample.await(MonitorRolesSample.java:23)
+    at MonitorRolesSample.inner(MonitorRolesSample.java:34)
+    - locked <MonitorRolesSample$Held@6d311334>
+    at MonitorRolesSample.lambda$start$1(MonitorRolesSample.java:53)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
+
+#27 "waiting-outer" <java.lang.Thread@682a0b20> WAITING cpuTime=0 2026-12-30T05:04:22.664892300Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    - waiting on <MonitorRolesSample$Released@2f347ceb>
+    at java.base/java.lang.Object.wait(Object.java:467)
+    at java.base/java.lang.Object.wait(Object.java:420)
+    at MonitorRolesSample.await(MonitorRolesSample.java:23)
+    at MonitorRolesSample.outer(MonitorRolesSample.java:38)
+    - locked <MonitorRolesSample$Held@3d075dc0>
+    at MonitorRolesSample.lambda$start$2(MonitorRolesSample.java:54)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
+
+#28 "waiting-recursive" <java.lang.Thread@214c265e> WAITING cpuTime=0 2026-12-30T05:04:22.664892300Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    - waiting on <MonitorRolesSample$Released@2d349e20>
+    at java.base/java.lang.Object.wait(Object.java:467)
+    at java.base/java.lang.Object.wait(Object.java:420)
+    at MonitorRolesSample.await(MonitorRolesSample.java:23)
+    at MonitorRolesSample.recursive(MonitorRolesSample.java:42)
+    at MonitorRolesSample.lambda$start$3(MonitorRolesSample.java:55)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
+
+#29 "waiting-middle" <java.lang.Thread@448139f0> WAITING cpuTime=0 2026-12-30T05:04:22.664892300Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    - waiting on <MonitorRolesSample$Released@4920a538>
+    at java.base/java.lang.Object.wait(Object.java:467)
+    at java.base/java.lang.Object.wait(Object.java:420)
+    at MonitorRolesSample.await(MonitorRolesSample.java:23)
+    at MonitorRolesSample.middle(MonitorRolesSample.java:46)
+    - locked <MonitorRolesSample$Held@7cca494b>
+    - locked <MonitorRolesSample$Held@7ba4f24f>
+    at MonitorRolesSample.lambda$start$4(MonitorRolesSample.java:56)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
+
+#30 "woken-single" <java.lang.Thread@3b9a45b3> BLOCKED cpuTime=0 2026-12-30T05:04:22.665890700Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    at java.base/java.lang.Object.wait(Object.java:467)
+    at java.base/java.lang.Object.wait(Object.java:420)
+    at MonitorRolesSample.await(MonitorRolesSample.java:23)
+    at MonitorRolesSample.single(MonitorRolesSample.java:30)
+    at MonitorRolesSample.lambda$start$0(MonitorRolesSample.java:52)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
+
+#31 "woken-inner" <java.lang.Thread@7699a589> BLOCKED cpuTime=0 2026-12-30T05:04:22.665890700Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    at java.base/java.lang.Object.wait(Object.java:467)
+    at java.base/java.lang.Object.wait(Object.java:420)
+    at MonitorRolesSample.await(MonitorRolesSample.java:23)
+    at MonitorRolesSample.inner(MonitorRolesSample.java:34)
+    - locked <MonitorRolesSample$Held@58372a00>
+    at MonitorRolesSample.lambda$start$1(MonitorRolesSample.java:53)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
+
+#32 "woken-outer" <java.lang.Thread@4dd8dc3> BLOCKED cpuTime=0 2026-12-30T05:04:22.665890700Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    at java.base/java.lang.Object.wait(Object.java:467)
+    at java.base/java.lang.Object.wait(Object.java:420)
+    at MonitorRolesSample.await(MonitorRolesSample.java:23)
+    at MonitorRolesSample.outer(MonitorRolesSample.java:38)
+    - locked <MonitorRolesSample$Held@6d03e736>
+    at MonitorRolesSample.lambda$start$2(MonitorRolesSample.java:54)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
+
+#33 "woken-recursive" <java.lang.Thread@568db2f2> BLOCKED cpuTime=0 2026-12-30T05:04:22.665890700Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    at java.base/java.lang.Object.wait(Object.java:467)
+    at java.base/java.lang.Object.wait(Object.java:420)
+    at MonitorRolesSample.await(MonitorRolesSample.java:23)
+    at MonitorRolesSample.recursive(MonitorRolesSample.java:42)
+    at MonitorRolesSample.lambda$start$3(MonitorRolesSample.java:55)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
+
+#34 "woken-middle" <java.lang.Thread@378bf509> BLOCKED cpuTime=0 2026-12-30T05:04:22.666893200Z
+    at java.base/java.lang.Object.wait0(Native Method)
+    at java.base/java.lang.Object.wait(Object.java:467)
+    at java.base/java.lang.Object.wait(Object.java:420)
+    at MonitorRolesSample.await(MonitorRolesSample.java:23)
+    at MonitorRolesSample.middle(MonitorRolesSample.java:46)
+    - locked <MonitorRolesSample$Held@5fd0d5ae>
+    - locked <MonitorRolesSample$Held@2d98a335>
+    at MonitorRolesSample.lambda$start$4(MonitorRolesSample.java:56)
+    at java.base/java.lang.Thread.run(Thread.java:1552)
