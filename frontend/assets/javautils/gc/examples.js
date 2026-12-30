@@ -7,4 +7,5 @@ export const GC_EXAMPLES=Object.freeze([
     {id:'legacy',name:'java8-parallel.log',url:new URL('../../../../testdata/gc-logs/java8-parallel.log',import.meta.url).href},
     {id:'zgc',name:'java27-zgc.log',url:new URL('../../../../testdata/gc-logs/java27-zgc.log',import.meta.url).href},
     {id:'shenandoah',name:'java17-shenandoah.log',url:new URL('../../../../testdata/gc-logs/java17-shenandoah.log',import.meta.url).href},
+    {id:'safepoints',name:'java27-safepoints.log',url:new URL('../../../../testdata/gc-logs/java27-safepoints.log',import.meta.url).href},
 ]);

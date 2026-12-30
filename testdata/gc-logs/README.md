@@ -1,6 +1,6 @@
 # Real HotSpot GC samples · Java 8–27
 
-All GC records here were emitted by real Azul Zulu OpenJDK HotSpot JVMs running
+Unless stated below, the GC records here were emitted by real Azul Zulu OpenJDK HotSpot JVMs running
 [`GcWorkload.java`](../../tools/gc-samples/GcWorkload.java), not hand-authored
 pretend logs. Each `javaN-provenance.json` records the runtime download checksum,
 exact version, command, workload hash, original log SHA-256 and independent
@@ -17,8 +17,15 @@ Ready to drop into JvmScope:
 | `java27-g1.log` | Unified logging, heap pressure and evacuation failure |
 | `java27-zgc.log` | Generational phases, concurrent cycles and allocation stalls |
 | `java17-shenandoah.log` | Concurrent phases, pauses and aggregate statistics |
+| `java27-safepoints.log` | Short GC pauses, but slow JVM stops, a thread dump and a heap dump |
 
-These three additional plain samples are byte-identical decompressions of their matching `.log.gz` files. Other successful captures are `.log.gz` to keep the regression corpus small.
+`java27-safepoints.log` has another origin than the others. It was captured from
+[`SafepointSample.java`](../../tools/gc-samples/SafepointSample.java) on Amazon
+Corretto 27+35 for Windows; the command is in the source file. The sample turns off
+safepoint checks in loops to delay two stops on purpose. Only the line endings were
+changed, from CRLF to LF. It has no provenance JSON or MXBean observations.
+
+The Serial, Parallel and CMS samples are byte-identical decompressions of their matching `.log.gz` files. Other successful captures are `.log.gz` to keep the regression corpus small.
 Decompress before opening in the analyzer; the test suite decompresses them
 automatically and verifies the original-byte hash. No output lines are rewritten.
 

@@ -99,3 +99,13 @@
 .gc-nearby-finding small{flex:none;font-size:11px;color:var(--gc-muted)}
 .gc-overview-focus{position:absolute;top:0;bottom:0;box-sizing:border-box;min-width:3px;margin-left:-1.5px;border:solid var(--focus-color,var(--gc-accent));border-width:0 1.5px;background:color-mix(in srgb,var(--focus-color,var(--gc-accent)) 25%,transparent);pointer-events:none;z-index:2}
 #gcTimelineTitle{scroll-margin-top:16px}
+/* Every stop shares the pause track. Color separates GC pauses from other JVM stops. */
+.gc-page{--gc-stop:#ff9fd6}.gc-page.vscode-light,.gc-page.vscode-high-contrast-light{--gc-stop:#a3256f}
+@media(prefers-color-scheme:light){.gc-page:not([data-jvmscope-host]){--gc-stop:#a3256f}}
+.gc-dot.safepoint{background:var(--gc-stop)}
+.gc-chart .gc-mark.safepoint{fill:var(--gc-stop);fill-opacity:.4;stroke:var(--gc-stop);stroke-width:1}.gc-chart .gc-mark.safepoint.selected{fill-opacity:.7;stroke-width:2}
+.gc-chart .gc-whole-stop{fill:var(--gc-stop);fill-opacity:.12;stroke:var(--gc-stop);stroke-width:1;stroke-dasharray:4 3;cursor:pointer}.gc-chart .gc-whole-stop:hover{fill-opacity:.25}
+.gc-stops{border:1px solid var(--gc-border);border-left:3px solid var(--gc-stop);border-radius:8px;background:var(--gc-panel);padding:7px 11px;margin-bottom:10px;font-size:13px}
+.gc-stops summary{cursor:pointer}.gc-stops summary strong{font-weight:600;margin-right:10px}.gc-stops>p{margin:7px 0;max-width:100ch;color:var(--gc-muted)}
+.gc-page #gcStopRows .gc-event-link{background:transparent!important;color:var(--gc-text)!important}.gc-stops td,.gc-stops th{font-variant-numeric:tabular-nums}.gc-stops td:not(:first-child){white-space:nowrap}
+.gc-stops table{width:100%;min-width:600px;border-collapse:collapse;font-size:12px;text-align:left}.gc-stops th{color:var(--gc-muted);font-weight:500;padding:7px 9px;border-bottom:1px solid var(--gc-border)}.gc-stops td{padding:7px 9px;border-bottom:1px solid var(--gc-border);vertical-align:top}.gc-stops tr:last-child td{border-bottom:0}

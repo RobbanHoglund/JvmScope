@@ -22,7 +22,8 @@ original evidence instead of treating a missing diagnostic as proof of health.
 
 The **Garbage Collection Log Analyzer** adds a three-track heap/pause/concurrent
 timeline, source-linked review annotations and real collector examples for
-Sun/OpenJDK HotSpot Java 8–27. It works in the browser and VS Code. See the
+Sun/OpenJDK HotSpot Java 8–27. With safepoint logging, it also shows why the JVM
+stopped and how long threads needed to stop. It works in the browser and VS Code. See the
 [GC guide and repeatable runtime tests](docs/GC-ANALYZER.md).
 
 The home page also links to a **Java Knowledge Base** with eight source-backed

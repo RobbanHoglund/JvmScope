@@ -48,7 +48,7 @@ of every vendor, patch or platform; OpenJ9 javacores remain outside the TDA scop
 - [ ] Show heap usage before/after collections, collection frequency and pause durations.
 - [ ] Add a zoomable timeline with period filtering and inspection of individual events.
 - [ ] Summarize the longest pauses and explain relevant GC events with linked raw evidence.
-- [ ] Import safepoint logs and distinguish time reaching a safepoint from time spent there.
+- [x] Import safepoint logs and distinguish time reaching a safepoint from time spent there.
 - [ ] Distinguish concurrent GC work from application pauses; rising heap usage alone must not be presented as proof of a memory leak.
 - [ ] Define supported JDK/collector formats and test them with versioned fixtures, including Java 25, 26 and 27 where available.
 

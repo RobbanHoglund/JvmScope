@@ -351,7 +351,7 @@ test('GC real captures, source links, navigation, filters and annotations',async
 
 test('GC bundled real collectors, malformed file preservation and drag/drop',async({host})=>{
     const {page}=host;await host.open('/jvmscope/gc.html');
-    for(const [id,collector] of [['g1','G1'],['legacy','Parallel'],['zgc','ZGC'],['shenandoah','Shenandoah'],['serial','Serial'],['parallel','Parallel'],['cms','CMS']]){
+    for(const [id,collector] of [['g1','G1'],['legacy','Parallel'],['zgc','ZGC'],['shenandoah','Shenandoah'],['serial','Serial'],['parallel','Parallel'],['cms','CMS'],['safepoints','G1']]){
         await page.locator('#gcExample').selectOption(id);await page.locator('#gcSample').click();
         await expect(page.locator('#gcMetadata')).toContainText(collector,{timeout:20000});
         await expect(page.locator('#gcError')).toBeHidden();

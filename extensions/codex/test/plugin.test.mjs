@@ -228,7 +228,7 @@ test('a rejected oversized presentation must not replace the cached assessment',
 
 test('all bundled samples are present and analyzed through the real MCP transport', async () => {
     const { samples } = await call('list_samples');
-    assert.equal(samples.length, 13);
+    assert.equal(samples.length, 14);
     for (const s of samples) {
         assert.ok(path.isAbsolute(s.path));
         const tool = { threads: 'analyze_thread_dumps', tls: 'analyze_tls_log', gc: 'analyze_gc_log' }[s.analyzer];
@@ -506,6 +506,7 @@ test('GC statistics and findings match the existing engine for every bundled col
         const direct = analyzeGc(parseGcLog(await readFile(s.path, 'utf8')), { pauseBudgetMs: 1 });
         const result = await call('analyze_gc_log', { path: s.path, pauseBudgetMs: 1, limit: 1 });
         assert.deepEqual(result.stats, direct.stats, s.file);
+        assert.deepEqual(result.jvmStops, direct.stops, s.file);
         assert.equal(result.findings.total, direct.findings.length);
         if (direct.findings.length) assert.equal(result.findings.items[0].rule, direct.findings[0].rule);
     }
