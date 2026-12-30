@@ -1,0 +1,87 @@
+import com.sun.management.HotSpotDiagnosticMXBean;
+import com.sun.management.HotSpotDiagnosticMXBean.ThreadDumpFormat;
+import java.lang.management.ManagementFactory;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+
+/**
+ * From 28+18, a file dump lists only the monitors that a thread really holds. The lock
+ * classes are the expected roles: Object.wait() gives up a Released, and a Held stays locked.
+ * A 'waiting-' thread has had no signal. A 'woken-' thread is BLOCKED, because main holds
+ * its Released. Usage: MonitorRolesSample platform|virtual text|json output-file
+ */
+public class MonitorRolesSample {
+    static final class Released { }
+    static final class Held { }
+
+    static final CountDownLatch READY = new CountDownLatch(10);
+
+    static void await(Released lock) {
+        READY.countDown();
+        try {
+            lock.wait();
+        } catch (InterruptedException unexpected) {
+            throw new IllegalStateException(unexpected);
+        }
+    }
+
+    static void single(Released lock) {
+        synchronized (lock) { await(lock); }
+    }
+
+    static void inner(Released lock, Held outer) {
+        synchronized (outer) { synchronized (lock) { await(lock); } }
+    }
+
+    static void outer(Released lock, Held inner) {
+        synchronized (lock) { synchronized (inner) { await(lock); } }
+    }
+
+    static void recursive(Released lock) {
+        synchronized (lock) { synchronized (lock) { await(lock); } }
+    }
+
+    static void middle(Released lock, Held outer, Held inner) {
+        synchronized (outer) { synchronized (lock) { synchronized (inner) { await(lock); } } }
+    }
+
+    static Released start(boolean virtual, String state, String shape) {
+        Released lock = new Released();
+        Runnable task = switch (shape) {
+            case "single" -> () -> single(lock);
+            case "inner" -> () -> inner(lock, new Held());
+            case "outer" -> () -> outer(lock, new Held());
+            case "recursive" -> () -> recursive(lock);
+            default -> () -> middle(lock, new Held(), new Held());
+        };
+        String name = state + "-" + shape;
+        if (virtual) Thread.ofVirtual().name(name).start(task);
+        else Thread.ofPlatform().daemon().name(name).start(task);
+        return lock;
+    }
+
+    static void wakeAndDump(List<Released> locks, ThreadDumpFormat format, String output) throws Exception {
+        if (locks.isEmpty()) {
+            Thread.sleep(700);
+            ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class)
+                .dumpThreads(Path.of(output).toAbsolutePath().toString(), format);
+            return;
+        }
+        synchronized (locks.getFirst()) {
+            locks.getFirst().notifyAll();
+            wakeAndDump(locks.subList(1, locks.size()), format, output);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        boolean virtual = args[0].equals("virtual");
+        List<String> shapes = List.of("single", "inner", "outer", "recursive", "middle");
+        for (String shape : shapes) start(virtual, "waiting", shape);
+        List<Released> woken = shapes.stream().map(shape -> start(virtual, "woken", shape)).toList();
+        READY.await();
+        Thread.sleep(200);
+        wakeAndDump(woken, args[1].equals("json") ? ThreadDumpFormat.JSON : ThreadDumpFormat.TEXT_PLAIN, args[2]);
+        System.exit(0);
+    }
+}
