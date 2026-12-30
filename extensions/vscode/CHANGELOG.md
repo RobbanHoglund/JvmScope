@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.5.0 — See Why the JVM Stopped
+
+- List why the JVM stopped, when a GC log has safepoint lines. The new panel groups the stops by reason, such as GC, thread dumps and heap dumps, with their total time and longest stop.
+- Show how long the threads needed to reach a safepoint. A slow stop can hide behind a short GC pause, and a lighter bar in the timeline now shows the whole stop.
+- Apply the pause budget to whole stops as well. The pause metrics still cover GC pauses only.
+- Show the observed pause share as unavailable, not as 0%, when the log has no GC pauses.
+- Read safepoint lines from Java 8–27. Without them, the page tells you which logging option to add.
+- Add a Java 27 sample with slow stops, and explain safepoints in the GC guide.
+
 ## 2.4.1 — Missing Lock Names and the GC Overhead Limit
 
 - Report `GC Overhead Limit exceeded too often` as critical. Parallel and G1 log it from JDK 26 when the JVM gives up an allocation.
